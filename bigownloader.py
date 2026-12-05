@@ -1,0 +1,1150 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+import webbrowser
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+import customtkinter as ctk
+from tkinter import filedialog, messagebox
+
+
+APP_NAME = "Bigownloader"
+APP_CREDIT = "Desenvolvido por Adrian Big"
+APP_VERSION = "1.1.0"
+GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
+GITHUB_LATEST_RELEASE_API = (
+    f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
+)
+GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPOSITORY}/releases"
+
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("blue")
+
+
+def runtime_base_dir() -> Path:
+    """Diretório do script ou diretório temporário extraído pelo PyInstaller."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)  # type: ignore[attr-defined]
+    return Path(__file__).resolve().parent
+
+
+def executable_folder() -> Path:
+    """Pasta onde o .exe final está localizado (ou pasta do script)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+def find_bundled_executable(filename: str) -> Path | None:
+    """Procura primeiro nos binários incorporados e depois ao lado do aplicativo."""
+    candidates = [
+        runtime_base_dir() / "bin" / filename,
+        runtime_base_dir() / filename,
+        executable_folder() / "bin" / filename,
+        executable_folder() / filename,
+    ]
+    checked: set[str] = set()
+    for candidate in candidates:
+        normalized = os.path.normcase(str(candidate))
+        if normalized in checked:
+            continue
+        checked.add(normalized)
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def default_download_folder() -> Path:
+    downloads = Path.home() / "Downloads"
+    try:
+        downloads.mkdir(parents=True, exist_ok=True)
+        return downloads
+    except OSError:
+        return Path.home()
+
+
+def is_valid_http_url(value: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+        return parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc)
+    except ValueError:
+        return False
+
+
+def extract_urls(text: str) -> list[str]:
+    """Extrai URLs HTTP(S); aceita uma URL por linha ou várias por linha."""
+    found: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        candidates = re.findall(r"https?://[^\s<>\"']+", stripped, flags=re.IGNORECASE)
+        if not candidates and is_valid_http_url(stripped):
+            candidates = [stripped]
+        for candidate in candidates:
+            url = candidate.strip().rstrip(".,;)]}>")
+            if is_valid_http_url(url):
+                found.append(url)
+    return found
+
+
+def shorten(value: str, max_length: int = 150) -> str:
+    if len(value) <= max_length:
+        return value
+    return value[: max_length - 3] + "..."
+
+
+def version_tuple(value: str) -> tuple[int, ...]:
+    numbers = re.findall(r"\d+", value)
+    return tuple(int(number) for number in numbers) if numbers else (0,)
+
+
+def quote_powershell(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+class BigownloaderApp(ctk.CTk):
+    def __init__(self) -> None:
+        super().__init__()
+        self.title(APP_NAME)
+        self.geometry("1120x800")
+        self.minsize(900, 680)
+        self.configure(fg_color="#0b1220")
+
+        self.download_dir = default_download_folder()
+        self.ytdlp_path = find_bundled_executable("yt-dlp.exe")
+        self.ffmpeg_path = find_bundled_executable("ffmpeg.exe")
+        self.ffprobe_path = find_bundled_executable("ffprobe.exe")
+
+        self.download_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self.ui_events: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.jobs: dict[str, dict[str, Any]] = {}
+        self.job_widgets: dict[str, dict[str, Any]] = {}
+        self.queued_url_keys: set[str] = set()
+
+        self._closing = False
+        self._active_process: subprocess.Popen[str] | None = None
+        self._process_lock = threading.Lock()
+        self._update_check_running = False
+        self._update_download_running = False
+        self.latest_release: dict[str, Any] | None = None
+        self.latest_asset: dict[str, Any] | None = None
+
+        self._build_interface()
+        self.worker_thread = threading.Thread(
+            target=self._download_worker,
+            name="BigownloaderDownloadWorker",
+            daemon=True,
+        )
+        self.worker_thread.start()
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.after(100, self._process_ui_events)
+        self.after(1200, self.check_for_updates)
+        self._refresh_summary()
+
+    # ------------------------------------------------------------------
+    # Interface
+    # ------------------------------------------------------------------
+    def _build_interface(self) -> None:
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
+
+        header = ctk.CTkFrame(self, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", padx=30, pady=(22, 12))
+        header.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            header,
+            text=APP_NAME,
+            font=ctk.CTkFont(family="Segoe UI", size=30, weight="bold"),
+            text_color="#f4f7fb",
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(
+            header,
+            text="Sua fila de mídia, simples e organizada.",
+            font=ctk.CTkFont(size=13),
+            text_color="#91a0b5",
+        ).grid(row=1, column=0, sticky="w", pady=(3, 0))
+
+        self.queue_counter = ctk.CTkLabel(
+            header,
+            text="0 itens na fila",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color="#a9c7ff",
+            fg_color="#142641",
+            corner_radius=18,
+            padx=14,
+            pady=8,
+        )
+        self.queue_counter.grid(row=0, column=1, rowspan=2, sticky="e")
+
+        self.tabs = ctk.CTkTabview(
+            self,
+            fg_color="#0b1220",
+            segmented_button_fg_color="#142237",
+            segmented_button_selected_color="#2878e5",
+            segmented_button_selected_hover_color="#1f65c4",
+            segmented_button_unselected_color="#142237",
+            segmented_button_unselected_hover_color="#20344e",
+            text_color="#eaf0f8",
+        )
+        self.tabs.grid(row=1, column=0, sticky="nsew", padx=24, pady=(0, 18))
+        self.tabs.add("Downloads")
+        self.tabs.add("Atualizações")
+        self.downloads_tab = self.tabs.tab("Downloads")
+        self.updates_tab = self.tabs.tab("Atualizações")
+        self._build_downloads_tab()
+        self._build_updates_tab()
+
+    def _build_downloads_tab(self) -> None:
+        tab = self.downloads_tab
+        tab.grid_columnconfigure(0, weight=1)
+        tab.grid_rowconfigure(2, weight=1)
+
+        url_card = ctk.CTkFrame(
+            tab, fg_color="#111c2d", corner_radius=16,
+            border_width=1, border_color="#1e2d42",
+        )
+        url_card.grid(row=0, column=0, sticky="ew", padx=8, pady=(10, 12))
+        url_card.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            url_card, text="ADICIONAR LINKS À LISTA",
+            font=ctk.CTkFont(size=11, weight="bold"), text_color="#8ea2bd",
+        ).grid(row=0, column=0, sticky="w", padx=16, pady=(13, 5))
+
+        self.url_textbox = ctk.CTkTextbox(
+            url_card, height=112, corner_radius=9, border_width=1,
+            border_color="#2a3b54", fg_color="#0b1422",
+            text_color="#eaf0f8", font=ctk.CTkFont(size=12), wrap="word",
+        )
+        self.url_textbox.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 8))
+        self.url_textbox.insert(
+            "1.0",
+            "Cole uma URL por linha. Você também pode importar um arquivo .txt com vários links.",
+        )
+        self.url_textbox.bind("<FocusIn>", self._clear_url_placeholder)
+        self.url_textbox.bind("<KeyRelease>", self._update_url_count)
+
+        url_actions = ctk.CTkFrame(url_card, fg_color="transparent")
+        url_actions.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 12))
+        url_actions.grid_columnconfigure(3, weight=1)
+
+        self.import_button = ctk.CTkButton(
+            url_actions, text="Importar .TXT", width=130, height=36,
+            corner_radius=9, fg_color="#243750", hover_color="#304966",
+            command=self.import_txt_list,
+        )
+        self.import_button.grid(row=0, column=0, padx=(0, 8))
+        self.clear_list_button = ctk.CTkButton(
+            url_actions, text="Limpar campo", width=120, height=36,
+            corner_radius=9, fg_color="#243750", hover_color="#304966",
+            command=self.clear_url_list,
+        )
+        self.clear_list_button.grid(row=0, column=1, padx=(0, 12))
+        self.url_count_label = ctk.CTkLabel(
+            url_actions, text="0 links identificados",
+            font=ctk.CTkFont(size=11), text_color="#8192a9",
+        )
+        self.url_count_label.grid(row=0, column=2, sticky="w")
+        self.add_button = ctk.CTkButton(
+            url_actions, text="Adicionar à Lista", height=36, width=175,
+            corner_radius=9, font=ctk.CTkFont(size=12, weight="bold"),
+            fg_color="#2878e5", hover_color="#1f65c4",
+            command=self.add_to_queue,
+        )
+        self.add_button.grid(row=0, column=4, sticky="e")
+
+        options = ctk.CTkFrame(tab, fg_color="transparent")
+        options.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 12))
+        options.grid_columnconfigure(1, weight=1)
+
+        format_card = ctk.CTkFrame(
+            options, fg_color="#111c2d", corner_radius=14,
+            border_width=1, border_color="#1e2d42",
+        )
+        format_card.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
+        ctk.CTkLabel(
+            format_card, text="FORMATO",
+            font=ctk.CTkFont(size=10, weight="bold"), text_color="#8ea2bd",
+        ).pack(anchor="w", padx=15, pady=(12, 6))
+        self.format_selector = ctk.CTkSegmentedButton(
+            format_card, values=["MP3", "MP4"], height=35,
+            selected_color="#2878e5", selected_hover_color="#1f65c4",
+            unselected_color="#1b2a40", unselected_hover_color="#263a56",
+            text_color="#eaf0f8", font=ctk.CTkFont(size=12, weight="bold"),
+        )
+        self.format_selector.set("MP4")
+        self.format_selector.pack(fill="x", padx=12, pady=(0, 12))
+
+        folder_card = ctk.CTkFrame(
+            options, fg_color="#111c2d", corner_radius=14,
+            border_width=1, border_color="#1e2d42",
+        )
+        folder_card.grid(row=0, column=1, sticky="nsew")
+        folder_card.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            folder_card, text="PASTA DE DESTINO",
+            font=ctk.CTkFont(size=10, weight="bold"), text_color="#8ea2bd",
+        ).grid(row=0, column=0, sticky="w", padx=15, pady=(10, 2))
+        folder_row = ctk.CTkFrame(folder_card, fg_color="transparent")
+        folder_row.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
+        folder_row.grid_columnconfigure(0, weight=1)
+        self.folder_label = ctk.CTkLabel(
+            folder_row, text=str(self.download_dir), anchor="w",
+            font=ctk.CTkFont(size=12), text_color="#d5deeb",
+        )
+        self.folder_label.grid(row=0, column=0, sticky="ew", padx=(3, 10))
+        self.folder_button = ctk.CTkButton(
+            folder_row, text="Escolher pasta", width=138, height=34,
+            corner_radius=9, fg_color="#243750", hover_color="#304966",
+            command=self.choose_folder,
+        )
+        self.folder_button.grid(row=0, column=1, sticky="e")
+
+        list_card = ctk.CTkFrame(
+            tab, fg_color="#111c2d", corner_radius=16,
+            border_width=1, border_color="#1e2d42",
+        )
+        list_card.grid(row=2, column=0, sticky="nsew", padx=8, pady=(0, 12))
+        list_card.grid_columnconfigure(0, weight=1)
+        list_card.grid_rowconfigure(1, weight=1)
+        list_header = ctk.CTkFrame(list_card, fg_color="transparent")
+        list_header.grid(row=0, column=0, sticky="ew", padx=18, pady=(13, 8))
+        list_header.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            list_header, text="FILA DE DOWNLOADS",
+            font=ctk.CTkFont(size=11, weight="bold"), text_color="#8ea2bd",
+        ).grid(row=0, column=0, sticky="w")
+        self.list_hint = ctk.CTkLabel(
+            list_header,
+            text="Aguardando: 0   •   Baixando: 0   •   Concluídos: 0   •   Erros: 0",
+            font=ctk.CTkFont(size=10), text_color="#71839b",
+        )
+        self.list_hint.grid(row=0, column=1, sticky="e")
+        self.scroll_frame = ctk.CTkScrollableFrame(
+            list_card, fg_color="#0d1726", corner_radius=11,
+            scrollbar_button_color="#2a3d57",
+            scrollbar_button_hover_color="#3b5678",
+        )
+        self.scroll_frame.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 14))
+        self.scroll_frame.grid_columnconfigure(0, weight=1)
+        self.empty_label = ctk.CTkLabel(
+            self.scroll_frame,
+            text="Sua lista está vazia. Cole vários links ou importe um arquivo .txt.",
+            font=ctk.CTkFont(size=13), text_color="#73849b",
+        )
+        self.empty_label.grid(row=0, column=0, padx=20, pady=46)
+
+        footer = ctk.CTkFrame(tab, fg_color="transparent")
+        footer.grid(row=3, column=0, sticky="ew", padx=8, pady=(0, 4))
+        footer.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            footer, text=APP_CREDIT, font=ctk.CTkFont(size=11),
+            text_color="#73849b",
+        ).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(
+            footer,
+            text="Use apenas mídias próprias ou cujo download esteja autorizado.",
+            font=ctk.CTkFont(size=10), text_color="#64758c",
+        ).grid(row=0, column=1, sticky="e")
+
+    def _build_updates_tab(self) -> None:
+        tab = self.updates_tab
+        tab.grid_columnconfigure(0, weight=1)
+        tab.grid_rowconfigure(2, weight=1)
+
+        intro = ctk.CTkFrame(
+            tab, fg_color="#111c2d", corner_radius=16,
+            border_width=1, border_color="#1e2d42",
+        )
+        intro.grid(row=0, column=0, sticky="ew", padx=8, pady=(10, 12))
+        intro.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            intro, text="ATUALIZAÇÕES DO BIGOWNLOADER",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color="#eaf0f8",
+        ).grid(row=0, column=0, sticky="w", padx=18, pady=(17, 5))
+        ctk.CTkLabel(
+            intro,
+            text="O aplicativo consulta a publicação mais recente no GitHub Releases.",
+            font=ctk.CTkFont(size=12), text_color="#91a0b5",
+        ).grid(row=1, column=0, sticky="w", padx=18, pady=(0, 14))
+
+        version_card = ctk.CTkFrame(
+            tab, fg_color="#111c2d", corner_radius=16,
+            border_width=1, border_color="#1e2d42",
+        )
+        version_card.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 12))
+        version_card.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(
+            version_card, text="VERSÃO INSTALADA",
+            font=ctk.CTkFont(size=10, weight="bold"), text_color="#8ea2bd",
+        ).grid(row=0, column=0, sticky="w", padx=18, pady=(15, 3))
+        ctk.CTkLabel(
+            version_card, text=f"v{APP_VERSION}",
+            font=ctk.CTkFont(size=20, weight="bold"), text_color="#eaf0f8",
+        ).grid(row=1, column=0, sticky="w", padx=18, pady=(0, 15))
+        self.latest_version_label = ctk.CTkLabel(
+            version_card, text="Versão disponível: ainda não verificada",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color="#a9c7ff",
+        )
+        self.latest_version_label.grid(row=0, column=1, sticky="w", padx=18, pady=(15, 3))
+        self.update_status_label = ctk.CTkLabel(
+            version_card,
+            text="Verificação automática ao iniciar ou manualmente pelo botão abaixo.",
+            font=ctk.CTkFont(size=11), text_color="#8192a9",
+            justify="left", wraplength=620,
+        )
+        self.update_status_label.grid(row=1, column=1, sticky="w", padx=18, pady=(0, 15))
+
+        notes_card = ctk.CTkFrame(
+            tab, fg_color="#111c2d", corner_radius=16,
+            border_width=1, border_color="#1e2d42",
+        )
+        notes_card.grid(row=2, column=0, sticky="nsew", padx=8, pady=(0, 12))
+        notes_card.grid_columnconfigure(0, weight=1)
+        notes_card.grid_rowconfigure(1, weight=1)
+        ctk.CTkLabel(
+            notes_card, text="NOTAS DA VERSÃO",
+            font=ctk.CTkFont(size=11, weight="bold"), text_color="#8ea2bd",
+        ).grid(row=0, column=0, sticky="w", padx=18, pady=(15, 8))
+        self.release_notes = ctk.CTkTextbox(
+            notes_card, corner_radius=9, border_width=1,
+            border_color="#20334c", fg_color="#0d1726",
+            text_color="#d5deeb", font=ctk.CTkFont(size=12), wrap="word",
+        )
+        self.release_notes.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 14))
+        self.release_notes.insert(
+            "1.0",
+            "• Campo de lista com uma URL por linha.\n"
+            "• Importação de listas de arquivos .txt.\n"
+            "• Remoção de links duplicados.\n"
+            "• Suporte à expansão de playlists pelo yt-dlp.\n"
+            "• Nova aba de atualização conectada ao GitHub Releases.\n\n"
+            "A primeira versão pública ainda precisa ser publicada em GitHub Releases.",
+        )
+        self.release_notes.configure(state="disabled")
+
+        update_actions = ctk.CTkFrame(tab, fg_color="transparent")
+        update_actions.grid(row=3, column=0, sticky="ew", padx=8, pady=(0, 5))
+        update_actions.grid_columnconfigure(0, weight=1)
+        self.check_update_button = ctk.CTkButton(
+            update_actions, text="Verificar atualizações", width=190, height=40,
+            corner_radius=10, fg_color="#243750", hover_color="#304966",
+            command=self.check_for_updates,
+        )
+        self.check_update_button.grid(row=0, column=0, sticky="w")
+        self.install_update_button = ctk.CTkButton(
+            update_actions, text="Baixar e instalar atualização",
+            width=240, height=40, corner_radius=10,
+            fg_color="#2878e5", hover_color="#1f65c4",
+            state="disabled", command=self.download_and_install_update,
+        )
+        self.install_update_button.grid(row=0, column=1, sticky="e")
+        self.github_release_link = ctk.CTkButton(
+            update_actions, text="Abrir GitHub Releases", width=170, height=40,
+            corner_radius=10, fg_color="transparent", border_width=1,
+            border_color="#304966", hover_color="#17263a",
+            command=lambda: webbrowser.open(GITHUB_RELEASES_PAGE),
+        )
+        self.github_release_link.grid(row=0, column=2, sticky="e", padx=(10, 0))
+        ctk.CTkLabel(
+            tab, text=APP_CREDIT, font=ctk.CTkFont(size=11),
+            text_color="#73849b",
+        ).grid(row=4, column=0, sticky="w", padx=8, pady=(9, 3))
+
+    # ------------------------------------------------------------------
+    # Entrada de URLs e downloads em lote
+    # ------------------------------------------------------------------
+    def _clear_url_placeholder(self, _event: Any = None) -> None:
+        placeholder = (
+            "Cole uma URL por linha. Você também pode importar um arquivo .txt com vários links."
+        )
+        if self.url_textbox.get("1.0", "end").strip() == placeholder:
+            self.url_textbox.delete("1.0", "end")
+
+    def _update_url_count(self, _event: Any = None) -> None:
+        count = len(extract_urls(self.url_textbox.get("1.0", "end")))
+        self.url_count_label.configure(
+            text=f"{count} link{'s' if count != 1 else ''} identificado{'s' if count != 1 else ''}"
+        )
+
+    def clear_url_list(self) -> None:
+        self.url_textbox.delete("1.0", "end")
+        self._update_url_count()
+        self.url_textbox.focus_set()
+
+    def import_txt_list(self) -> None:
+        filename = filedialog.askopenfilename(
+            title="Importar lista de links",
+            filetypes=[("Arquivos de texto", "*.txt"), ("Todos os arquivos", "*.*")],
+        )
+        if not filename:
+            return
+        path = Path(filename)
+        try:
+            try:
+                content = path.read_text(encoding="utf-8-sig")
+            except UnicodeDecodeError:
+                content = path.read_text(encoding="cp1252")
+        except OSError as exc:
+            messagebox.showerror(APP_NAME, f"Não foi possível ler o arquivo:\n{exc}", parent=self)
+            return
+
+        existing = self.url_textbox.get("1.0", "end").strip()
+        placeholder = (
+            "Cole uma URL por linha. Você também pode importar um arquivo .txt com vários links."
+        )
+        if existing == placeholder:
+            existing = ""
+        combined = f"{existing}\n{content}".strip() if existing else content
+        self.url_textbox.delete("1.0", "end")
+        self.url_textbox.insert("1.0", combined)
+        self._update_url_count()
+        count = len(extract_urls(content))
+        messagebox.showinfo(
+            APP_NAME, f"Arquivo importado. Foram identificados {count} links no TXT.", parent=self
+        )
+
+    def choose_folder(self) -> None:
+        selected = filedialog.askdirectory(
+            title="Escolha a pasta onde os arquivos serão salvos",
+            initialdir=str(self.download_dir), mustexist=True,
+        )
+        if selected:
+            self.download_dir = Path(selected)
+            self.folder_label.configure(text=str(self.download_dir))
+
+    def add_to_queue(self) -> None:
+        urls = extract_urls(self.url_textbox.get("1.0", "end"))
+        selected_format = self.format_selector.get().strip().upper()
+        if not urls:
+            messagebox.showwarning(
+                APP_NAME,
+                "Cole pelo menos uma URL HTTP/HTTPS válida, uma por linha, ou importe um arquivo .txt.",
+                parent=self,
+            )
+            self.url_textbox.focus_set()
+            return
+
+        missing = []
+        if self.ytdlp_path is None:
+            missing.append("yt-dlp.exe")
+        if self.ffmpeg_path is None:
+            missing.append("ffmpeg.exe")
+        if missing:
+            messagebox.showerror(
+                "Componentes não encontrados",
+                "Não foi possível localizar: " + ", ".join(missing) + ".\n\n"
+                "Coloque os executáveis na pasta bin ao lado de bigownloader.py, ou inclua-os "
+                "no empacotamento com as opções --add-binary do PyInstaller.",
+                parent=self,
+            )
+            return
+
+        try:
+            self.download_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            messagebox.showerror(
+                APP_NAME,
+                f"Não foi possível acessar a pasta de destino:\n{self.download_dir}\n\n{exc}",
+                parent=self,
+            )
+            return
+
+        added = 0
+        duplicates = 0
+        for url in urls:
+            key = url.casefold()
+            if key in self.queued_url_keys:
+                duplicates += 1
+                continue
+            job_id = uuid.uuid4().hex
+            job = {
+                "id": job_id, "url": url, "format": selected_format,
+                "status": "Aguardando", "progress": 0.0,
+                "detail": f"Destino: {self.download_dir}",
+                "output_dir": str(self.download_dir),
+            }
+            self.queued_url_keys.add(key)
+            self.jobs[job_id] = job
+            self._create_job_row(job)
+            self.download_queue.put(job.copy())
+            added += 1
+
+        self.url_textbox.delete("1.0", "end")
+        self.url_textbox.focus_set()
+        self._update_url_count()
+        self._refresh_summary()
+
+        if added:
+            message = f"{added} link(s) adicionado(s) à fila."
+            if duplicates:
+                message += f"\n{duplicates} duplicado(s) ignorado(s)."
+            messagebox.showinfo(APP_NAME, message, parent=self)
+        elif duplicates:
+            messagebox.showinfo(
+                APP_NAME,
+                f"Nenhum link novo foi adicionado. {duplicates} link(s) já estavam na fila ou no histórico desta sessão.",
+                parent=self,
+            )
+
+    def _create_job_row(self, job: dict[str, Any]) -> None:
+        if self.empty_label.winfo_exists():
+            self.empty_label.destroy()
+        row_number = len(self.job_widgets)
+        card = ctk.CTkFrame(
+            self.scroll_frame, fg_color="#142237", corner_radius=10,
+            border_width=1, border_color="#20334c",
+        )
+        card.grid(row=row_number, column=0, sticky="ew", padx=4, pady=5)
+        card.grid_columnconfigure(0, weight=1)
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.grid(row=0, column=0, sticky="ew", padx=13, pady=(10, 5))
+        top.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            top, text=shorten(job["url"], 115), anchor="w",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color="#e4ebf5",
+        ).grid(row=0, column=0, sticky="ew")
+        ctk.CTkLabel(
+            top, text=job["format"], width=54, height=25, corner_radius=7,
+            fg_color="#203d62", text_color="#b9d7ff",
+            font=ctk.CTkFont(size=10, weight="bold"),
+        ).grid(row=0, column=1, padx=(10, 12))
+        status_label = ctk.CTkLabel(
+            top, text="Aguardando", width=125, anchor="e",
+            font=ctk.CTkFont(size=11, weight="bold"), text_color="#e6bd75",
+        )
+        status_label.grid(row=0, column=2, sticky="e")
+        progress = ctk.CTkProgressBar(
+            card, height=7, corner_radius=5, fg_color="#26364b",
+            progress_color="#3487ed",
+        )
+        progress.grid(row=1, column=0, sticky="ew", padx=13, pady=(2, 5))
+        progress.set(0)
+        detail_label = ctk.CTkLabel(
+            card, text=job["detail"], anchor="w",
+            font=ctk.CTkFont(size=10), text_color="#8192a9",
+        )
+        detail_label.grid(row=2, column=0, sticky="ew", padx=13, pady=(0, 9))
+        self.job_widgets[job["id"]] = {
+            "card": card, "status": status_label,
+            "progress": progress, "detail": detail_label,
+        }
+
+    def _refresh_summary(self) -> None:
+        total = len(self.jobs)
+        waiting = sum(1 for job in self.jobs.values() if job["status"] == "Aguardando")
+        downloading = sum(1 for job in self.jobs.values() if job["status"] == "Baixando...")
+        completed = sum(1 for job in self.jobs.values() if job["status"] == "Concluído")
+        errors = sum(1 for job in self.jobs.values() if job["status"] == "Erro")
+        self.queue_counter.configure(text="1 item" if total == 1 else f"{total} itens")
+        self.list_hint.configure(
+            text=(
+                f"Aguardando: {waiting}   •   Baixando: {downloading}   •   "
+                f"Concluídos: {completed}   •   Erros: {errors}"
+            )
+        )
+
+    # ------------------------------------------------------------------
+    # Worker de downloads
+    # ------------------------------------------------------------------
+    def _download_worker(self) -> None:
+        while True:
+            job = self.download_queue.get()
+            try:
+                if job is None or self._closing:
+                    return
+                self._run_download(job)
+            finally:
+                self.download_queue.task_done()
+
+    def _run_download(self, job: dict[str, Any]) -> None:
+        assert self.ytdlp_path is not None
+        assert self.ffmpeg_path is not None
+        self._emit_job_update(
+            job["id"], status="Baixando...", progress=0.0,
+            detail="Iniciando o yt-dlp...",
+        )
+        command = [
+            str(self.ytdlp_path), "--newline", "--progress",
+            "--progress-delta", "1", "--progress-template",
+            "download:%(progress._percent_str)s | %(progress._speed_str)s | ETA %(progress._eta_str)s",
+            "--yes-playlist", "--windows-filenames", "--ffmpeg-location",
+            str(self.ffmpeg_path.parent), "-P", job["output_dir"],
+            "-o", "%(title)s [%(id)s].%(ext)s",
+        ]
+        if job["format"] == "MP3":
+            command.extend(["-x", "--audio-format", "mp3", "--audio-quality", "0"])
+        else:
+            command.extend([
+                "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+                "--merge-output-format", "mp4",
+            ])
+        command.append(job["url"])
+
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        last_error = ""
+        last_output = ""
+        try:
+            process = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace", bufsize=1,
+                creationflags=creation_flags,
+            )
+            with self._process_lock:
+                self._active_process = process
+
+            assert process.stdout is not None
+            for raw_line in process.stdout:
+                if self._closing:
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
+                    break
+                line = raw_line.strip()
+                if not line:
+                    continue
+                last_output = line
+                if "ERROR:" in line.upper() or line.upper().startswith("ERROR"):
+                    last_error = line
+
+                match = re.search(r"(\d+(?:[.,]\d+)?)\s*%", line)
+                if match:
+                    try:
+                        value = float(match.group(1).replace(",", "."))
+                        progress_value = max(0.0, min(1.0, value / 100.0))
+                    except ValueError:
+                        progress_value = 0.0
+                    self._emit_job_update(
+                        job["id"], "Baixando...", progress_value, shorten(line, 135)
+                    )
+                elif any(token in line.lower() for token in (
+                    "merger", "ffmpeg", "post-process", "converting"
+                )):
+                    self._emit_job_update(
+                        job["id"], "Baixando...", None, shorten(line, 135)
+                    )
+
+            return_code = process.wait()
+            if self._closing:
+                return
+            if return_code == 0:
+                self._emit_job_update(
+                    job["id"], "Concluído", 1.0, f"Salvo em: {job['output_dir']}"
+                )
+            else:
+                error_message = last_error or last_output or f"yt-dlp terminou com código {return_code}."
+                self._emit_job_update(
+                    job["id"], "Erro", 0.0, shorten(error_message, 170)
+                )
+        except FileNotFoundError:
+            self._emit_job_update(
+                job["id"], "Erro", 0.0,
+                "Não foi possível iniciar yt-dlp.exe. Verifique os arquivos do aplicativo.",
+            )
+        except Exception as exc:
+            self._emit_job_update(
+                job["id"], "Erro", 0.0, shorten(f"Falha inesperada: {exc}", 170)
+            )
+        finally:
+            with self._process_lock:
+                self._active_process = None
+
+    def _emit_job_update(
+        self, job_id: str, status: str, progress: float | None, detail: str
+    ) -> None:
+        self.ui_events.put({
+            "type": "job_update", "id": job_id, "status": status,
+            "progress": progress, "detail": detail,
+        })
+
+    # ------------------------------------------------------------------
+    # Atualizações via GitHub Releases
+    # ------------------------------------------------------------------
+    def check_for_updates(self) -> None:
+        if self._update_check_running or self._closing:
+            return
+        self._update_check_running = True
+        self.check_update_button.configure(state="disabled", text="Verificando...")
+        self.update_status_label.configure(
+            text="Consultando a versão mais recente no GitHub...", text_color="#a9c7ff"
+        )
+        self.latest_version_label.configure(text="Versão disponível: verificando...")
+        threading.Thread(
+            target=self._update_check_worker,
+            name="BigownloaderUpdateCheck", daemon=True,
+        ).start()
+
+    def _update_check_worker(self) -> None:
+        request = Request(
+            GITHUB_LATEST_RELEASE_API,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "Bigownloader-Updater",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            method="GET",
+        )
+        try:
+            with urlopen(request, timeout=15) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if not isinstance(payload, dict) or payload.get("draft") or payload.get("prerelease"):
+                raise ValueError("O GitHub não retornou uma publicação estável válida.")
+            tag = str(payload.get("tag_name") or payload.get("name") or "").strip()
+            if not tag:
+                raise ValueError("A publicação do GitHub não possui uma tag de versão.")
+            is_newer = version_tuple(tag) > version_tuple(APP_VERSION)
+            assets = payload.get("assets") or []
+            executable_asset = next(
+                (
+                    asset for asset in assets
+                    if str(asset.get("name", "")).casefold() == "bigownloader.exe"
+                ),
+                None,
+            )
+            self.ui_events.put({
+                "type": "update_result", "success": True,
+                "latest_version": tag, "is_newer": is_newer,
+                "release": payload, "asset": executable_asset,
+                "message": (
+                    f"Nova versão {tag} disponível."
+                    if is_newer else "Você já está usando a versão mais recente publicada."
+                ),
+            })
+        except HTTPError as exc:
+            if exc.code == 404:
+                message = (
+                    "Nenhuma Release pública foi encontrada. Publique uma versão em GitHub Releases. "
+                    "Como o repositório atual está privado, usuários sem acesso também não conseguem consultar as versões."
+                )
+            elif exc.code == 403:
+                message = "O GitHub limitou ou negou a consulta. Tente novamente mais tarde."
+            else:
+                message = f"O GitHub respondeu com HTTP {exc.code}."
+            self.ui_events.put({"type": "update_error", "message": message})
+        except (URLError, TimeoutError) as exc:
+            self.ui_events.put({
+                "type": "update_error", "message": f"Não foi possível acessar o GitHub: {exc}"
+            })
+        except Exception as exc:
+            self.ui_events.put({
+                "type": "update_error", "message": f"Falha ao verificar atualizações: {exc}"
+            })
+
+    def _apply_update_result(self, event: dict[str, Any]) -> None:
+        self._update_check_running = False
+        self.check_update_button.configure(state="normal", text="Verificar atualizações")
+        release = event["release"]
+        self.latest_release = release
+        self.latest_asset = event.get("asset")
+        latest_version = event["latest_version"]
+        self.latest_version_label.configure(text=f"Versão disponível: {latest_version}")
+
+        notes = str(release.get("body") or "Sem notas da versão publicadas.").strip()
+        self.release_notes.configure(state="normal")
+        self.release_notes.delete("1.0", "end")
+        self.release_notes.insert("1.0", notes)
+        self.release_notes.configure(state="disabled")
+
+        if not event["is_newer"]:
+            self.update_status_label.configure(
+                text="Seu Bigownloader está atualizado.", text_color="#73d6a0"
+            )
+            self.install_update_button.configure(state="disabled")
+            return
+
+        if self.latest_asset is None:
+            self.update_status_label.configure(
+                text=(
+                    "Há uma versão nova, mas a Release não contém Bigownloader.exe. "
+                    "Publique o executável como ativo da Release."
+                ),
+                text_color="#e6bd75",
+            )
+            self.install_update_button.configure(state="disabled")
+            return
+
+        digest = str(self.latest_asset.get("digest") or "")
+        if not digest.lower().startswith("sha256:"):
+            self.update_status_label.configure(
+                text=(
+                    "A versão nova foi encontrada, mas o GitHub não informou o SHA-256 do executável. "
+                    "Por segurança, a instalação automática ficará desativada para este arquivo."
+                ),
+                text_color="#e6bd75",
+            )
+            self.install_update_button.configure(state="disabled")
+            return
+
+        if not getattr(sys, "frozen", False) or os.name != "nt":
+            self.update_status_label.configure(
+                text=(
+                    "Nova versão disponível. A instalação automática funciona na versão .exe do Windows; "
+                    "esta execução pelo código-fonte pode abrir a página da Release."
+                ),
+                text_color="#a9c7ff",
+            )
+            self.install_update_button.configure(
+                state="normal", text="Abrir versão no GitHub"
+            )
+            return
+
+        self.update_status_label.configure(
+            text="Nova versão verificada. O executável será validado por SHA-256 antes da instalação.",
+            text_color="#73d6a0",
+        )
+        self.install_update_button.configure(
+            state="normal", text="Baixar e instalar atualização"
+        )
+
+    def _apply_update_error(self, event: dict[str, Any]) -> None:
+        self._update_check_running = False
+        self.check_update_button.configure(state="normal", text="Verificar atualizações")
+        self.latest_version_label.configure(text="Versão disponível: não encontrada")
+        self.update_status_label.configure(text=event["message"], text_color="#e6bd75")
+        self.install_update_button.configure(state="disabled")
+
+    def download_and_install_update(self) -> None:
+        if not self.latest_release:
+            return
+        if not getattr(sys, "frozen", False) or os.name != "nt":
+            release_url = str(self.latest_release.get("html_url") or GITHUB_RELEASES_PAGE)
+            webbrowser.open(release_url)
+            return
+        if self._update_download_running or not self.latest_asset:
+            return
+
+        busy_jobs = any(
+            job["status"] in {"Aguardando", "Baixando..."} for job in self.jobs.values()
+        )
+        if busy_jobs:
+            messagebox.showwarning(
+                APP_NAME,
+                "Termine ou interrompa os downloads antes de atualizar o aplicativo.",
+                parent=self,
+            )
+            return
+
+        asset_url = self.latest_asset.get("browser_download_url")
+        expected_digest = str(self.latest_asset.get("digest") or "")
+        if not asset_url or not expected_digest.lower().startswith("sha256:"):
+            messagebox.showerror(
+                APP_NAME,
+                "A Release não possui um executável e SHA-256 válidos para atualização segura.",
+                parent=self,
+            )
+            return
+
+        self._update_download_running = True
+        self.install_update_button.configure(state="disabled", text="Baixando atualização...")
+        self.update_status_label.configure(
+            text="Baixando o executável e verificando a integridade...", text_color="#a9c7ff"
+        )
+        threading.Thread(
+            target=self._update_download_worker,
+            args=(str(asset_url), expected_digest.split(":", 1)[1]),
+            name="BigownloaderUpdateDownload", daemon=True,
+        ).start()
+
+    def _update_download_worker(self, asset_url: str, expected_sha256: str) -> None:
+        temp_path = Path(tempfile.gettempdir()) / f"Bigownloader_update_{uuid.uuid4().hex}.exe"
+        request = Request(
+            asset_url,
+            headers={"User-Agent": "Bigownloader-Updater", "Accept": "application/octet-stream"},
+        )
+        try:
+            digest = hashlib.sha256()
+            with urlopen(request, timeout=45) as response, temp_path.open("wb") as output:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    output.write(chunk)
+                    digest.update(chunk)
+            actual = digest.hexdigest().lower()
+            if actual != expected_sha256.lower():
+                temp_path.unlink(missing_ok=True)
+                raise ValueError("O SHA-256 do arquivo baixado não corresponde ao publicado pelo GitHub.")
+            self.ui_events.put({
+                "type": "update_downloaded",
+                "path": str(temp_path),
+                "version": self.latest_release.get("tag_name", "nova versão") if self.latest_release else "nova versão",
+            })
+        except Exception as exc:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.ui_events.put({"type": "update_download_error", "message": str(exc)})
+
+    def _launch_update_installer(self, downloaded_exe: Path) -> None:
+        if os.name != "nt" or not getattr(sys, "frozen", False):
+            messagebox.showinfo(
+                APP_NAME, f"Atualização baixada e validada em:\n{downloaded_exe}", parent=self
+            )
+            return
+
+        target_exe = Path(sys.executable).resolve()
+        script_path = Path(tempfile.gettempdir()) / f"Bigownloader_install_update_{uuid.uuid4().hex}.ps1"
+        pid = os.getpid()
+        script = f"""
+$ErrorActionPreference = 'Stop'
+$processId = {pid}
+$source = {quote_powershell(str(downloaded_exe))}
+$target = {quote_powershell(str(target_exe))}
+$tempTarget = $target + '.new'
+try {{
+    while (Get-Process -Id $processId -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 500 }}
+    Copy-Item -LiteralPath $source -Destination $tempTarget -Force
+    $installed = $false
+    for ($attempt = 0; $attempt -lt 15 -and -not $installed; $attempt++) {{
+        try {{
+            Move-Item -LiteralPath $tempTarget -Destination $target -Force
+            $installed = $true
+        }} catch {{ Start-Sleep -Milliseconds 700 }}
+    }}
+    if (-not $installed) {{ throw 'Não foi possível substituir o executável atual.' }}
+    Start-Process -FilePath $target
+    Remove-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+}} catch {{
+    Add-Type -AssemblyName PresentationFramework
+    [System.Windows.MessageBox]::Show('Falha ao instalar a atualização: ' + $_.Exception.Message, 'Bigownloader') | Out-Null
+}}
+""".strip()
+        try:
+            script_path.write_text(script, encoding="utf-8")
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+            subprocess.Popen(
+                [
+                    "powershell.exe", "-NoProfile", "-ExecutionPolicy",
+                    "Bypass", "-File", str(script_path),
+                ],
+                creationflags=flags,
+                close_fds=True,
+            )
+        except Exception as exc:
+            messagebox.showerror(
+                APP_NAME, f"Não foi possível iniciar o instalador da atualização:\n{exc}", parent=self
+            )
+            return
+
+        self._closing = True
+        with self._process_lock:
+            active = self._active_process
+        if active is not None:
+            try:
+                active.terminate()
+            except OSError:
+                pass
+        self.destroy()
+
+    # ------------------------------------------------------------------
+    # Eventos da interface
+    # ------------------------------------------------------------------
+    def _process_ui_events(self) -> None:
+        if self._closing:
+            return
+        try:
+            while True:
+                event = self.ui_events.get_nowait()
+                event_type = event.get("type")
+                if event_type == "job_update":
+                    self._apply_job_update(event)
+                elif event_type == "update_result":
+                    self._apply_update_result(event)
+                elif event_type == "update_error":
+                    self._apply_update_error(event)
+                elif event_type == "update_downloaded":
+                    self._update_download_running = False
+                    self.update_status_label.configure(
+                        text=(
+                            f"Download da versão {event['version']} concluído e SHA-256 validado. "
+                            "O aplicativo será reiniciado para concluir a instalação."
+                        ),
+                        text_color="#73d6a0",
+                    )
+                    self._launch_update_installer(Path(event["path"]))
+                elif event_type == "update_download_error":
+                    self._update_download_running = False
+                    self.install_update_button.configure(state="normal", text="Tentar novamente")
+                    self.update_status_label.configure(
+                        text=f"Falha ao baixar/verificar atualização: {event['message']}",
+                        text_color="#ff8585",
+                    )
+        except queue.Empty:
+            pass
+        self.after(100, self._process_ui_events)
+
+    def _apply_job_update(self, event: dict[str, Any]) -> None:
+        job_id = event["id"]
+        if job_id not in self.jobs or job_id not in self.job_widgets:
+            return
+        job = self.jobs[job_id]
+        widgets = self.job_widgets[job_id]
+        job["status"] = event["status"]
+        job["detail"] = event["detail"]
+        if event["progress"] is not None:
+            job["progress"] = event["progress"]
+            widgets["progress"].set(event["progress"])
+        status_colors = {
+            "Aguardando": "#e6bd75",
+            "Baixando...": "#7db7ff",
+            "Concluído": "#73d6a0",
+            "Erro": "#ff8585",
+        }
+        widgets["status"].configure(
+            text=event["status"],
+            text_color=status_colors.get(event["status"], "#d5deeb"),
+        )
+        widgets["detail"].configure(text=event["detail"])
+        self._refresh_summary()
+
+    # ------------------------------------------------------------------
+    # Encerramento
+    # ------------------------------------------------------------------
+    def _on_close(self) -> None:
+        if self._closing:
+            return
+        has_active_or_waiting = any(
+            job["status"] in {"Aguardando", "Baixando..."} for job in self.jobs.values()
+        )
+        if has_active_or_waiting:
+            should_close = messagebox.askyesno(
+                APP_NAME,
+                "Há downloads em andamento ou aguardando.\n\n"
+                "Deseja fechar o Bigownloader e interromper o processamento?",
+                parent=self,
+            )
+            if not should_close:
+                return
+        self._closing = True
+        with self._process_lock:
+            process = self._active_process
+        if process is not None:
+            try:
+                process.terminate()
+            except OSError:
+                pass
+        self.download_queue.put(None)
+        self.destroy()
+
+
+if __name__ == "__main__":
+    app = BigownloaderApp()
+    app.mainloop()
