@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -18,12 +19,13 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 import customtkinter as ctk
+from PIL import Image
 from tkinter import filedialog, messagebox
 
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -47,6 +49,43 @@ def executable_folder() -> Path:
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent
 
+
+
+def find_app_icon() -> Path | None:
+    """Localiza o ICO do app; se necessário, reconstrói a partir do asset Base64."""
+    candidates = [
+        runtime_base_dir() / "assets" / "bigownloader.ico",
+        executable_folder() / "assets" / "bigownloader.ico",
+        runtime_base_dir() / "bigownloader.ico",
+        executable_folder() / "bigownloader.ico",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+
+    encoded_candidates = [
+        runtime_base_dir() / "assets" / "bigownloader.ico.b64",
+        executable_folder() / "assets" / "bigownloader.ico.b64",
+    ]
+    for encoded_path in encoded_candidates:
+        if not encoded_path.is_file():
+            continue
+        try:
+            icon_bytes = base64.b64decode(encoded_path.read_text(encoding="ascii").strip(), validate=True)
+            icon_dir = Path(tempfile.gettempdir()) / "Bigownloader_assets"
+            icon_dir.mkdir(parents=True, exist_ok=True)
+            icon_path = icon_dir / "bigownloader.ico"
+            if not icon_path.is_file() or icon_path.stat().st_size != len(icon_bytes):
+                icon_path.write_bytes(icon_bytes)
+            return icon_path
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def powershell_literal(value: str) -> str:
+    """Escapa valores para literais de string do PowerShell."""
+    return "'" + value.replace("'", "''") + "'"
 
 def find_bundled_executable(filename: str) -> Path | None:
     """Procura primeiro nos binários incorporados e depois ao lado do aplicativo."""
@@ -130,6 +169,14 @@ class BigownloaderApp(ctk.CTk):
         self.ytdlp_path = find_bundled_executable("yt-dlp.exe")
         self.ffmpeg_path = find_bundled_executable("ffmpeg.exe")
         self.ffprobe_path = find_bundled_executable("ffprobe.exe")
+        self.icon_path = find_app_icon()
+        self.app_logo_image = None
+
+        if self.icon_path:
+            try:
+                self.iconbitmap(default=str(self.icon_path))
+            except Exception:
+                pass
 
         self.download_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.ui_events: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -154,6 +201,7 @@ class BigownloaderApp(ctk.CTk):
         self.worker_thread.start()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._process_ui_events)
+        self.after(700, self._ensure_desktop_shortcut)
         self.after(1200, self.check_for_updates)
         self._refresh_summary()
 
@@ -166,20 +214,32 @@ class BigownloaderApp(ctk.CTk):
 
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.grid(row=0, column=0, sticky="ew", padx=30, pady=(22, 12))
-        header.grid_columnconfigure(0, weight=1)
+        header.grid_columnconfigure(1, weight=1)
+
+        if self.icon_path:
+            try:
+                logo = Image.open(self.icon_path).convert("RGBA")
+                self.app_logo_image = ctk.CTkImage(
+                    light_image=logo, dark_image=logo, size=(58, 58)
+                )
+                ctk.CTkLabel(
+                    header, text="", image=self.app_logo_image
+                ).grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 14))
+            except Exception:
+                self.app_logo_image = None
 
         ctk.CTkLabel(
             header,
             text=APP_NAME,
             font=ctk.CTkFont(family="Segoe UI", size=30, weight="bold"),
             text_color="#f4f7fb",
-        ).grid(row=0, column=0, sticky="w")
+        ).grid(row=0, column=1, sticky="w")
         ctk.CTkLabel(
             header,
             text="Sua fila de mídia, simples e organizada.",
             font=ctk.CTkFont(size=13),
             text_color="#91a0b5",
-        ).grid(row=1, column=0, sticky="w", pady=(3, 0))
+        ).grid(row=1, column=1, sticky="w", pady=(3, 0))
 
         self.queue_counter = ctk.CTkLabel(
             header,
@@ -191,7 +251,7 @@ class BigownloaderApp(ctk.CTk):
             padx=14,
             pady=8,
         )
-        self.queue_counter.grid(row=0, column=1, rowspan=2, sticky="e")
+        self.queue_counter.grid(row=0, column=2, rowspan=2, sticky="e")
 
         self.tabs = ctk.CTkTabview(
             self,
@@ -1116,6 +1176,56 @@ try {{
         )
         widgets["detail"].configure(text=event["detail"])
         self._refresh_summary()
+
+
+    # ------------------------------------------------------------------
+    # Atalho automático na Área de Trabalho do Windows
+    # ------------------------------------------------------------------
+    def _ensure_desktop_shortcut(self) -> None:
+        """Cria ou atualiza o atalho do Bigownloader na Área de Trabalho."""
+        if os.name != "nt" or self._closing:
+            return
+        try:
+            if getattr(sys, "frozen", False):
+                target = str(Path(sys.executable).resolve())
+                arguments = ""
+                working_directory = str(Path(sys.executable).resolve().parent)
+                icon_location = f"{target},0"
+            else:
+                pythonw = Path(sys.executable).with_name("pythonw.exe")
+                if not pythonw.is_file():
+                    pythonw = Path(sys.executable)
+                target = str(pythonw.resolve())
+                script_path = str(Path(__file__).resolve())
+                arguments = f'"{script_path}"'
+                working_directory = str(Path(script_path).parent)
+                icon_location = f"{self.icon_path},0" if self.icon_path else target
+
+            ps_script = (
+                "$desktop = [Environment]::GetFolderPath('Desktop'); "
+                "$shortcutPath = Join-Path $desktop 'Bigownloader.lnk'; "
+                "$shell = New-Object -ComObject WScript.Shell; "
+                "$shortcut = $shell.CreateShortcut($shortcutPath); "
+                f"$shortcut.TargetPath = {powershell_literal(target)}; "
+                f"$shortcut.Arguments = {powershell_literal(arguments)}; "
+                f"$shortcut.WorkingDirectory = {powershell_literal(working_directory)}; "
+                f"$shortcut.IconLocation = {powershell_literal(icon_location)}; "
+                "$shortcut.Description = 'Bigownloader - Desenvolvido por Adrian Big'; "
+                "$shortcut.Save();"
+            )
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.run(
+                [
+                    "powershell.exe", "-NoProfile", "-NonInteractive",
+                    "-ExecutionPolicy", "Bypass", "-Command", ps_script,
+                ],
+                check=True, timeout=15,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+        except Exception:
+            # O aplicativo continua funcionando mesmo se o Windows bloquear atalhos.
+            pass
 
     # ------------------------------------------------------------------
     # Encerramento
