@@ -108,8 +108,10 @@ def shorten(value: str, max_length: int = 150) -> str:
 
 
 def version_tuple(value: str) -> tuple[int, ...]:
-    numbers = re.findall(r"\d+", value)
-    return tuple(int(number) for number in numbers) if numbers else (0,)
+    numbers = [int(number) for number in re.findall(r"\d+", value)]
+    while len(numbers) > 1 and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers) if numbers else (0,)
 
 
 def quote_powershell(value: str) -> str:
@@ -1004,12 +1006,12 @@ class BigownloaderApp(ctk.CTk):
         pid = os.getpid()
         script = f"""
 $ErrorActionPreference = 'Stop'
-$processId = {pid}
+$bigownProcessId = {pid}
 $source = {quote_powershell(str(downloaded_exe))}
 $target = {quote_powershell(str(target_exe))}
 $tempTarget = $target + '.new'
 try {{
-    while (Get-Process -Id $processId -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 500 }}
+    while (Get-Process -Id $bigownProcessId -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 500 }}
     Copy-Item -LiteralPath $source -Destination $tempTarget -Force
     $installed = $false
     for ($attempt = 0; $attempt -lt 15 -and -not $installed; $attempt++) {{
