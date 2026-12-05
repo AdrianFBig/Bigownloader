@@ -47,7 +47,9 @@ py bigownloader.py
 
 ## Compilar o executável portátil
 
-No CMD, dentro da pasta do projeto:
+Com Python e os três binários na pasta `bin`, dê dois cliques em `Build_Bigownloader.bat`. O script instala/atualiza as dependências, reconstrói o ícone `.ico` e compila o executável automaticamente.
+
+Para compilar manualmente, no CMD dentro da pasta do projeto:
 
 ```bat
 pyinstaller --noconfirm --clean --onefile --noconsole --name Bigownloader --icon "assets\bigownloader.ico" --add-data "assets\bigownloader.ico.b64;assets" --add-binary "bin\yt-dlp.exe;bin" --add-binary "bin\ffmpeg.exe;bin" --add-binary "bin\ffprobe.exe;bin" bigownloader.py
