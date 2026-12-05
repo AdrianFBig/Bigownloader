@@ -4,7 +4,9 @@ Aplicativo desktop para Windows, desenvolvido por Adrian Big, para gerenciar dow
 
 ## Recursos
 
-- Interface desktop com CustomTkinter em tema escuro.
+- Interface desktop com CustomTkinter em tema escuro e identidade visual Bigownloader.
+- Ícone personalizado no cabeçalho, janela e executável.
+- Criação automática de atalho Bigownloader na Área de Trabalho do Windows.
 - Campo multilinha: cole uma URL por linha.
 - Importação de listas `.txt` (UTF-8 e Windows-1252).
 - Ignora URLs repetidas durante a mesma sessão.
@@ -48,10 +50,12 @@ py bigownloader.py
 No CMD, dentro da pasta do projeto:
 
 ```bat
-pyinstaller --noconfirm --clean --onefile --noconsole --name Bigownloader --add-binary "bin\yt-dlp.exe;bin" --add-binary "bin\ffmpeg.exe;bin" --add-binary "bin\ffprobe.exe;bin" bigownloader.py
+pyinstaller --noconfirm --clean --onefile --noconsole --name Bigownloader --icon "assets\bigownloader.ico" --add-data "assets\bigownloader.ico.b64;assets" --add-binary "bin\yt-dlp.exe;bin" --add-binary "bin\ffmpeg.exe;bin" --add-binary "bin\ffprobe.exe;bin" bigownloader.py
 ```
 
 O executável será criado em `dist\Bigownloader.exe`.
+
+O arquivo `assets/bigownloader.ico.b64` contém o ícone. Antes da compilação, `Build_Bigownloader.bat` reconstrói o arquivo ICO utilizado pelo PyInstaller. O mesmo ícone aparece no cabeçalho e na barra de título. Na primeira inicialização no Windows, o programa cria ou atualiza automaticamente `Bigownloader.lnk` na Área de Trabalho.
 
 ## Publicar atualizações
 
