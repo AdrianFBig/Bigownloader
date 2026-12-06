@@ -19,13 +19,14 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 import customtkinter as ctk
+import psutil
 from PIL import Image
 from tkinter import filedialog, messagebox
 
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -186,6 +187,7 @@ class BigownloaderApp(ctk.CTk):
 
         self._closing = False
         self._active_process: subprocess.Popen[str] | None = None
+        self._active_job_id: str | None = None
         self._process_lock = threading.Lock()
         self._update_check_running = False
         self._update_download_running = False
@@ -640,11 +642,14 @@ class BigownloaderApp(ctk.CTk):
                 "status": "Aguardando", "progress": 0.0,
                 "detail": f"Destino: {self.download_dir}",
                 "output_dir": str(self.download_dir),
+                "cancel_event": threading.Event(),
+                "paused": False,
+                "can_pause": False,
             }
             self.queued_url_keys.add(key)
             self.jobs[job_id] = job
             self._create_job_row(job)
-            self.download_queue.put(job.copy())
+            self.download_queue.put(job)
             added += 1
 
         self.url_textbox.delete("1.0", "end")
@@ -677,20 +682,38 @@ class BigownloaderApp(ctk.CTk):
         top = ctk.CTkFrame(card, fg_color="transparent")
         top.grid(row=0, column=0, sticky="ew", padx=13, pady=(10, 5))
         top.grid_columnconfigure(0, weight=1)
+
         ctk.CTkLabel(
-            top, text=shorten(job["url"], 115), anchor="w",
+            top, text=shorten(job["url"], 105), anchor="w",
             font=ctk.CTkFont(size=12, weight="bold"), text_color="#e4ebf5",
         ).grid(row=0, column=0, sticky="ew")
         ctk.CTkLabel(
-            top, text=job["format"], width=54, height=25, corner_radius=7,
+            top, text=job["format"], width=48, height=25, corner_radius=7,
             fg_color="#203d62", text_color="#b9d7ff",
             font=ctk.CTkFont(size=10, weight="bold"),
-        ).grid(row=0, column=1, padx=(10, 12))
+        ).grid(row=0, column=1, padx=(8, 8))
         status_label = ctk.CTkLabel(
-            top, text="Aguardando", width=125, anchor="e",
-            font=ctk.CTkFont(size=11, weight="bold"), text_color="#e6bd75",
+            top, text="Aguardando", width=96, anchor="e",
+            font=ctk.CTkFont(size=10, weight="bold"), text_color="#e6bd75",
         )
-        status_label.grid(row=0, column=2, sticky="e")
+        status_label.grid(row=0, column=2, sticky="e", padx=(0, 8))
+
+        pause_button = ctk.CTkButton(
+            top, text="Pausar", width=82, height=28, corner_radius=7,
+            fg_color="#294462", hover_color="#365a7d",
+            font=ctk.CTkFont(size=10, weight="bold"),
+            state="disabled",
+            command=lambda job_id=job["id"]: self._toggle_pause_job(job_id),
+        )
+        pause_button.grid(row=0, column=3, padx=(0, 6))
+        cancel_button = ctk.CTkButton(
+            top, text="Cancelar", width=82, height=28, corner_radius=7,
+            fg_color="#713b46", hover_color="#944a59",
+            font=ctk.CTkFont(size=10, weight="bold"),
+            command=lambda job_id=job["id"]: self._cancel_job(job_id),
+        )
+        cancel_button.grid(row=0, column=4)
+
         progress = ctk.CTkProgressBar(
             card, height=7, corner_radius=5, fg_color="#26364b",
             progress_color="#3487ed",
@@ -705,21 +728,40 @@ class BigownloaderApp(ctk.CTk):
         self.job_widgets[job["id"]] = {
             "card": card, "status": status_label,
             "progress": progress, "detail": detail_label,
+            "pause": pause_button, "cancel": cancel_button,
         }
 
     def _refresh_summary(self) -> None:
         total = len(self.jobs)
         waiting = sum(1 for job in self.jobs.values() if job["status"] == "Aguardando")
         downloading = sum(1 for job in self.jobs.values() if job["status"] == "Baixando...")
+        paused = sum(1 for job in self.jobs.values() if job["status"] == "Pausado")
         completed = sum(1 for job in self.jobs.values() if job["status"] == "Concluído")
+        canceled = sum(1 for job in self.jobs.values() if job["status"] == "Cancelado")
         errors = sum(1 for job in self.jobs.values() if job["status"] == "Erro")
         self.queue_counter.configure(text="1 item" if total == 1 else f"{total} itens")
         self.list_hint.configure(
             text=(
                 f"Aguardando: {waiting}   •   Baixando: {downloading}   •   "
-                f"Concluídos: {completed}   •   Erros: {errors}"
+                f"Pausados: {paused}   •   Concluídos: {completed}   •   "
+                f"Cancelados: {canceled}   •   Erros: {errors}"
             )
         )
+
+    def _sync_job_controls(self, job_id: str) -> None:
+        job = self.jobs.get(job_id)
+        widgets = self.job_widgets.get(job_id)
+        if not job or not widgets:
+            return
+        status = job["status"]
+        terminal = status in {"Concluído", "Erro", "Cancelado"}
+        if status == "Pausado":
+            widgets["pause"].configure(text="Continuar", state="normal")
+        elif status == "Baixando..." and job.get("can_pause", False):
+            widgets["pause"].configure(text="Pausar", state="normal")
+        else:
+            widgets["pause"].configure(text="Pausar", state="disabled")
+        widgets["cancel"].configure(state="disabled" if terminal else "normal")
 
     # ------------------------------------------------------------------
     # Worker de downloads
@@ -730,6 +772,9 @@ class BigownloaderApp(ctk.CTk):
             try:
                 if job is None or self._closing:
                     return
+                cancel_event = job.get("cancel_event")
+                if cancel_event is not None and cancel_event.is_set():
+                    continue
                 self._run_download(job)
             finally:
                 self.download_queue.task_done()
@@ -737,8 +782,18 @@ class BigownloaderApp(ctk.CTk):
     def _run_download(self, job: dict[str, Any]) -> None:
         assert self.ytdlp_path is not None
         assert self.ffmpeg_path is not None
+        job_id = job["id"]
+        cancel_event: threading.Event = job["cancel_event"]
+
+        if cancel_event.is_set():
+            self._emit_job_update(
+                job_id, "Cancelado", job.get("progress", 0.0),
+                "Download cancelado antes de iniciar.",
+            )
+            return
+
         self._emit_job_update(
-            job["id"], status="Baixando...", progress=0.0,
+            job_id, status="Baixando...", progress=0.0,
             detail="Iniciando o yt-dlp...",
         )
         command = [
@@ -761,7 +816,18 @@ class BigownloaderApp(ctk.CTk):
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         last_error = ""
         last_output = ""
+        process: subprocess.Popen[str] | None = None
         try:
+            with self._process_lock:
+                self._active_job_id = job_id
+
+            if cancel_event.is_set():
+                self._emit_job_update(
+                    job_id, "Cancelado", job.get("progress", 0.0),
+                    "Download cancelado antes de iniciar.",
+                )
+                return
+
             process = subprocess.Popen(
                 command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace", bufsize=1,
@@ -769,14 +835,16 @@ class BigownloaderApp(ctk.CTk):
             )
             with self._process_lock:
                 self._active_process = process
+            self.ui_events.put({"type": "process_ready", "id": job_id})
+
+            # Fecha a janela de corrida se o usuário cancelar durante a inicialização.
+            if cancel_event.is_set():
+                self._terminate_process_tree(process.pid)
 
             assert process.stdout is not None
             for raw_line in process.stdout:
-                if self._closing:
-                    try:
-                        process.terminate()
-                    except OSError:
-                        pass
+                if self._closing or cancel_event.is_set():
+                    self._terminate_process_tree(process.pid)
                     break
                 line = raw_line.strip()
                 if not line:
@@ -785,6 +853,7 @@ class BigownloaderApp(ctk.CTk):
                 if "ERROR:" in line.upper() or line.upper().startswith("ERROR"):
                     last_error = line
 
+                visible_status = "Pausado" if job.get("paused", False) else "Baixando..."
                 match = re.search(r"(\d+(?:[.,]\d+)?)\s*%", line)
                 if match:
                     try:
@@ -793,39 +862,171 @@ class BigownloaderApp(ctk.CTk):
                     except ValueError:
                         progress_value = 0.0
                     self._emit_job_update(
-                        job["id"], "Baixando...", progress_value, shorten(line, 135)
+                        job_id, visible_status, progress_value, shorten(line, 135)
                     )
                 elif any(token in line.lower() for token in (
                     "merger", "ffmpeg", "post-process", "converting"
                 )):
                     self._emit_job_update(
-                        job["id"], "Baixando...", None, shorten(line, 135)
+                        job_id, visible_status, None, shorten(line, 135)
                     )
 
             return_code = process.wait()
             if self._closing:
                 return
-            if return_code == 0:
+            if cancel_event.is_set():
                 self._emit_job_update(
-                    job["id"], "Concluído", 1.0, f"Salvo em: {job['output_dir']}"
+                    job_id, "Cancelado", job.get("progress", 0.0),
+                    "Download cancelado pelo usuário.",
+                )
+            elif return_code == 0:
+                self._emit_job_update(
+                    job_id, "Concluído", 1.0, f"Salvo em: {job['output_dir']}"
                 )
             else:
                 error_message = last_error or last_output or f"yt-dlp terminou com código {return_code}."
                 self._emit_job_update(
-                    job["id"], "Erro", 0.0, shorten(error_message, 170)
+                    job_id, "Erro", 0.0, shorten(error_message, 170)
                 )
         except FileNotFoundError:
-            self._emit_job_update(
-                job["id"], "Erro", 0.0,
-                "Não foi possível iniciar yt-dlp.exe. Verifique os arquivos do aplicativo.",
-            )
+            if cancel_event.is_set():
+                self._emit_job_update(
+                    job_id, "Cancelado", job.get("progress", 0.0),
+                    "Download cancelado pelo usuário.",
+                )
+            else:
+                self._emit_job_update(
+                    job_id, "Erro", 0.0,
+                    "Não foi possível iniciar yt-dlp.exe. Verifique os arquivos do aplicativo.",
+                )
         except Exception as exc:
-            self._emit_job_update(
-                job["id"], "Erro", 0.0, shorten(f"Falha inesperada: {exc}", 170)
-            )
+            if cancel_event.is_set():
+                self._emit_job_update(
+                    job_id, "Cancelado", job.get("progress", 0.0),
+                    "Download cancelado pelo usuário.",
+                )
+            else:
+                self._emit_job_update(
+                    job_id, "Erro", 0.0, shorten(f"Falha inesperada: {exc}", 170)
+                )
         finally:
             with self._process_lock:
                 self._active_process = None
+                self._active_job_id = None
+
+    def _process_tree(self, pid: int) -> tuple[psutil.Process, list[psutil.Process]]:
+        root = psutil.Process(pid)
+        return root, root.children(recursive=True)
+
+    def _suspend_process_tree(self, pid: int) -> None:
+        """Suspende yt-dlp e todos os processos filhos (incluindo FFmpeg)."""
+        root, children = self._process_tree(pid)
+        suspended: list[psutil.Process] = []
+        errors: list[str] = []
+        for proc in list(reversed(children)) + [root]:
+            try:
+                proc.suspend()
+                suspended.append(proc)
+            except psutil.NoSuchProcess:
+                continue
+            except psutil.Error as exc:
+                errors.append(str(exc))
+        if errors:
+            for proc in reversed(suspended):
+                try:
+                    proc.resume()
+                except psutil.Error:
+                    pass
+            raise RuntimeError("Não foi possível pausar todos os processos: " + "; ".join(errors))
+        if not suspended:
+            raise RuntimeError("O processo de download já foi encerrado.")
+
+    def _resume_process_tree(self, pid: int) -> None:
+        """Retoma primeiro yt-dlp e depois os processos filhos."""
+        root, children = self._process_tree(pid)
+        errors: list[str] = []
+        for proc in [root] + children:
+            try:
+                proc.resume()
+            except psutil.NoSuchProcess:
+                continue
+            except psutil.Error as exc:
+                errors.append(str(exc))
+        if errors:
+            raise RuntimeError("Não foi possível continuar todos os processos: " + "; ".join(errors))
+
+    def _terminate_process_tree(self, pid: int) -> None:
+        """Encerra yt-dlp e seus descendentes para não deixar FFmpeg em execução."""
+        try:
+            root, children = self._process_tree(pid)
+        except psutil.NoSuchProcess:
+            return
+        for proc in reversed(children):
+            try:
+                proc.terminate()
+            except psutil.NoSuchProcess:
+                pass
+            except psutil.Error:
+                try:
+                    proc.kill()
+                except psutil.Error:
+                    pass
+        try:
+            root.terminate()
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.Error:
+            try:
+                root.kill()
+            except psutil.Error:
+                pass
+
+    def _toggle_pause_job(self, job_id: str) -> None:
+        job = self.jobs.get(job_id)
+        if not job or job["status"] in {"Aguardando", "Concluído", "Erro", "Cancelado"}:
+            return
+        with self._process_lock:
+            process = self._active_process if self._active_job_id == job_id else None
+        if process is None:
+            messagebox.showinfo(
+                APP_NAME, "O processo de download ainda está sendo iniciado. Tente novamente.",
+                parent=self,
+            )
+            return
+        try:
+            if job["status"] == "Pausado":
+                self._resume_process_tree(process.pid)
+                job["paused"] = False
+                self._emit_job_update(
+                    job_id, "Baixando...", job.get("progress", 0.0),
+                    "Download retomado.",
+                )
+            elif job["status"] == "Baixando...":
+                self._suspend_process_tree(process.pid)
+                job["paused"] = True
+                self._emit_job_update(
+                    job_id, "Pausado", job.get("progress", 0.0),
+                    "Download pausado. Clique em Continuar para retomar.",
+                )
+        except Exception as exc:
+            messagebox.showerror(
+                APP_NAME, f"Não foi possível alterar o estado do download:\n{exc}", parent=self
+            )
+
+    def _cancel_job(self, job_id: str) -> None:
+        job = self.jobs.get(job_id)
+        if not job or job["status"] in {"Concluído", "Erro", "Cancelado"}:
+            return
+        job["cancel_event"].set()
+        job["paused"] = False
+        with self._process_lock:
+            process = self._active_process if self._active_job_id == job_id else None
+        if process is not None:
+            self._terminate_process_tree(process.pid)
+        self._emit_job_update(
+            job_id, "Cancelado", job.get("progress", 0.0),
+            "Download cancelado pelo usuário.",
+        )
 
     def _emit_job_update(
         self, job_id: str, status: str, progress: float | None, detail: str
@@ -1128,6 +1329,11 @@ try {{
                 event_type = event.get("type")
                 if event_type == "job_update":
                     self._apply_job_update(event)
+                elif event_type == "process_ready":
+                    job = self.jobs.get(event["id"])
+                    if job:
+                        job["can_pause"] = True
+                        self._sync_job_controls(event["id"])
                 elif event_type == "update_result":
                     self._apply_update_result(event)
                 elif event_type == "update_error":
@@ -1159,6 +1365,9 @@ try {{
             return
         job = self.jobs[job_id]
         widgets = self.job_widgets[job_id]
+        terminal_statuses = {"Concluído", "Erro", "Cancelado"}
+        if job["status"] in terminal_statuses and event["status"] not in terminal_statuses:
+            return
         job["status"] = event["status"]
         job["detail"] = event["detail"]
         if event["progress"] is not None:
@@ -1169,12 +1378,15 @@ try {{
             "Baixando...": "#7db7ff",
             "Concluído": "#73d6a0",
             "Erro": "#ff8585",
+            "Pausado": "#e6bd75",
+            "Cancelado": "#aab4c2",
         }
         widgets["status"].configure(
             text=event["status"],
             text_color=status_colors.get(event["status"], "#d5deeb"),
         )
         widgets["detail"].configure(text=event["detail"])
+        self._sync_job_controls(job_id)
         self._refresh_summary()
 
 
@@ -1234,7 +1446,7 @@ try {{
         if self._closing:
             return
         has_active_or_waiting = any(
-            job["status"] in {"Aguardando", "Baixando..."} for job in self.jobs.values()
+            job["status"] in {"Aguardando", "Baixando...", "Pausado"} for job in self.jobs.values()
         )
         if has_active_or_waiting:
             should_close = messagebox.askyesno(
@@ -1249,10 +1461,11 @@ try {{
         with self._process_lock:
             process = self._active_process
         if process is not None:
-            try:
-                process.terminate()
-            except OSError:
-                pass
+            self._terminate_process_tree(process.pid)
+        for job in self.jobs.values():
+            cancel_event = job.get("cancel_event")
+            if cancel_event is not None:
+                cancel_event.set()
         self.download_queue.put(None)
         self.destroy()
 
