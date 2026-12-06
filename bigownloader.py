@@ -1040,6 +1040,7 @@ class BigownloaderApp(ctk.CTk):
                 "paused": False,
                 "can_pause": False,
                 "file_path": None,
+                "file_paths": [],
             }
             self.queued_url_keys.add(key)
             self.jobs[job_id] = job
@@ -1201,14 +1202,18 @@ class BigownloaderApp(ctk.CTk):
                 if not job:
                     continue
                 if job["status"] == "Concluído":
-                    file_value = job.get("file_path")
-                    if not file_value:
+                    file_values = job.get("file_paths") or ([job["file_path"]] if job.get("file_path") else [])
+                    if not file_values:
                         errors.append(f"Não foi possível identificar o arquivo baixado para {shorten(job['url'], 55)}; item mantido.")
                         continue
-                    try:
-                        Path(file_value).unlink(missing_ok=True)
-                    except OSError as exc:
-                        errors.append(f"{Path(file_value).name}: {exc}")
+                    delete_failed = False
+                    for file_value in file_values:
+                        try:
+                            Path(file_value).unlink(missing_ok=True)
+                        except OSError as exc:
+                            errors.append(f"{Path(file_value).name}: {exc}")
+                            delete_failed = True
+                    if delete_failed:
                         continue
                 else:
                     self._cancel_job(jid)
@@ -1218,6 +1223,9 @@ class BigownloaderApp(ctk.CTk):
                 self.queued_url_keys.discard(job["url"].casefold())
                 self.jobs.pop(jid, None)
                 self.selected_job_ids.discard(jid)
+            # Reorganiza as linhas para não sobrepor cartões depois de remover itens.
+            for row_index, remaining_id in enumerate(self.job_widgets):
+                self.job_widgets[remaining_id]["card"].grid_configure(row=row_index)
             if errors:
                 messagebox.showwarning(APP_NAME, "Alguns arquivos não puderam ser apagados:\\n" + "\\n".join(errors), parent=self)
             if not self.jobs:
@@ -1848,6 +1856,7 @@ try {{
                     widgets = self.job_widgets.get(event["id"])
                     if job:
                         job["file_path"] = event["path"]
+                    job.setdefault("file_paths", []).append(event["path"])
                     if widgets:
                         widgets["open"].configure(state="normal")
                 elif event_type == "process_ready":
