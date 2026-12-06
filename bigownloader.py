@@ -26,7 +26,7 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.3.9"
+APP_VERSION = "1.3.10"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -287,12 +287,19 @@ def build_ytdlp_command(
         "--ignore-config",
         "--no-write-thumbnail",
         "--no-write-info-json",
+        "--no-write-description",
+        "--no-write-playlist-metafiles",
+        "--no-embed-thumbnail",
+        "--no-embed-metadata",
+        "--no-embed-subs",
+        "--no-embed-chapters",
+        "--no-keep-video",
         "--newline",
         "--progress",
         "--progress-delta", "1",
         "--progress-template",
         "download:%(progress._percent_str)s | %(progress._speed_str)s | ETA %(progress._eta_str)s",
-        "--yes-playlist",
+        "--no-playlist",
         "--windows-filenames",
         "--ffmpeg-location", str(ffmpeg_path.parent),
         "-P", output_dir,
@@ -300,7 +307,11 @@ def build_ytdlp_command(
         "--print", "after_move:BIGOWNLOADER_FILE:%(filepath)s",
     ]
     if output_format.upper() == "MP3":
-        command.extend(["-x", "--audio-format", "mp3", "--audio-quality", "0"])
+        # Seleciona só a faixa de áudio do vídeo solicitado e converte para MP3.
+        command.extend([
+            "-f", "ba/b",
+            "-x", "--audio-format", "mp3", "--audio-quality", "0",
+        ])
     else:
         command.extend([
             "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
@@ -460,7 +471,28 @@ class BigownloaderApp(ctk.CTk):
                 "https://example.invalid/audio", "MP3",
             )
             checks["yt_dlp_ignores_external_config"] = "--ignore-config" in video_command
-            checks["video_download_disables_thumbnail"] = "--no-write-thumbnail" in video_command
+            checks["single_video_only_even_for_playlist_url"] = (
+                "--no-playlist" in video_command
+                and "--yes-playlist" not in video_command
+            )
+            checks["video_download_disables_thumbnail"] = (
+                "--no-write-thumbnail" in video_command
+                and "--no-embed-thumbnail" in video_command
+            )
+            checks["mp3_download_disables_playlist_and_covers"] = (
+                "--no-playlist" in audio_command
+                and "--no-write-thumbnail" in audio_command
+                and "--no-embed-thumbnail" in audio_command
+                and "-f" in audio_command
+                and audio_command[audio_command.index("-f") + 1] == "ba/b"
+            )
+            checks["no_extra_metadata_sidecars"] = all(
+                option in audio_command for option in (
+                    "--no-write-info-json",
+                    "--no-write-description",
+                    "--no-write-playlist-metafiles",
+                )
+            )
             checks["video_download_remuxes_mp4"] = (
                 "--remux-video" in video_command
                 and video_command[video_command.index("--remux-video") + 1] == "mp4"
