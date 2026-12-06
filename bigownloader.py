@@ -26,7 +26,7 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.3.8"
+APP_VERSION = "1.3.9"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -274,6 +274,47 @@ def find_release_executable_asset(payload: dict[str, Any]) -> dict[str, Any] | N
     )
 
 
+def build_ytdlp_command(
+    ytdlp_path: Path,
+    ffmpeg_path: Path,
+    output_dir: str,
+    url: str,
+    output_format: str,
+) -> list[str]:
+    """Monta um comando independente das configurações externas do yt-dlp."""
+    command = [
+        str(ytdlp_path),
+        "--ignore-config",
+        "--no-write-thumbnail",
+        "--no-write-info-json",
+        "--newline",
+        "--progress",
+        "--progress-delta", "1",
+        "--progress-template",
+        "download:%(progress._percent_str)s | %(progress._speed_str)s | ETA %(progress._eta_str)s",
+        "--yes-playlist",
+        "--windows-filenames",
+        "--ffmpeg-location", str(ffmpeg_path.parent),
+        "-P", output_dir,
+        "-o", "%(title)s.%(ext)s",
+        "--print", "after_move:BIGOWNLOADER_FILE:%(filepath)s",
+    ]
+    if output_format.upper() == "MP3":
+        command.extend(["-x", "--audio-format", "mp3", "--audio-quality", "0"])
+    else:
+        command.extend([
+            "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+            "--merge-output-format", "mp4",
+            "--remux-video", "mp4",
+        ])
+    command.append(url)
+    return command
+
+
+def expected_output_extension(output_format: str) -> str:
+    return ".mp3" if output_format.upper() == "MP3" else ".mp4"
+
+
 def quote_powershell(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
@@ -407,6 +448,29 @@ class BigownloaderApp(ctk.CTk):
             checks["bulk_controls_created"] = all(
                 widget.winfo_exists()
                 for widget in (self.bulk_pause_button, self.bulk_resume_button, self.bulk_delete_button)
+            )
+
+            # Testa o comando de vídeo e áudio sem iniciar um download externo.
+            video_command = build_ytdlp_command(
+                Path("yt-dlp.exe"), Path("bin/ffmpeg.exe"), "output",
+                "https://example.invalid/video", "MP4",
+            )
+            audio_command = build_ytdlp_command(
+                Path("yt-dlp.exe"), Path("bin/ffmpeg.exe"), "output",
+                "https://example.invalid/audio", "MP3",
+            )
+            checks["yt_dlp_ignores_external_config"] = "--ignore-config" in video_command
+            checks["video_download_disables_thumbnail"] = "--no-write-thumbnail" in video_command
+            checks["video_download_remuxes_mp4"] = (
+                "--remux-video" in video_command
+                and video_command[video_command.index("--remux-video") + 1] == "mp4"
+            )
+            checks["audio_download_uses_mp3_extraction"] = (
+                "-x" in audio_command and "--audio-format" in audio_command
+            )
+            checks["expected_extensions_are_correct"] = (
+                expected_output_extension("MP4") == ".mp4"
+                and expected_output_extension("MP3") == ".mp3"
             )
 
             # Consulta a API real pelo mesmo código usado pela aba Atualizações.
@@ -1494,27 +1558,18 @@ class BigownloaderApp(ctk.CTk):
             job_id, status="Baixando...", progress=0.0,
             detail="Iniciando o yt-dlp...",
         )
-        command = [
-            str(self.ytdlp_path), "--newline", "--progress",
-            "--progress-delta", "1", "--progress-template",
-            "download:%(progress._percent_str)s | %(progress._speed_str)s | ETA %(progress._eta_str)s",
-            "--yes-playlist", "--windows-filenames", "--ffmpeg-location",
-            str(self.ffmpeg_path.parent), "-P", job["output_dir"],
-            "-o", "%(title)s.%(ext)s",
-            "--print", "after_move:BIGOWNLOADER_FILE:%(filepath)s",
-        ]
-        if job["format"] == "MP3":
-            command.extend(["-x", "--audio-format", "mp3", "--audio-quality", "0"])
-        else:
-            command.extend([
-                "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
-                "--merge-output-format", "mp4",
-            ])
-        command.append(job["url"])
+        command = build_ytdlp_command(
+            self.ytdlp_path,
+            self.ffmpeg_path,
+            job["output_dir"],
+            job["url"],
+            job["format"],
+        )
 
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         last_error = ""
         last_output = ""
+        reported_file_paths: list[Path] = []
         process: subprocess.Popen[str] | None = None
         try:
             with self._process_lock:
@@ -1549,8 +1604,10 @@ class BigownloaderApp(ctk.CTk):
                 if not line:
                     continue
                 if line.startswith("BIGOWNLOADER_FILE:"):
-                    job["file_path"] = line.split(":", 1)[1].strip()
-                    self.ui_events.put({"type": "file_path", "id": job_id, "path": job["file_path"]})
+                    reported_path = Path(line.split(":", 1)[1].strip())
+                    reported_file_paths.append(reported_path)
+                    job["file_path"] = str(reported_path)
+                    self.ui_events.put({"type": "file_path", "id": job_id, "path": str(reported_path)})
                     continue
                 last_output = line
                 if "ERROR:" in line.upper() or line.upper().startswith("ERROR"):
@@ -1583,9 +1640,24 @@ class BigownloaderApp(ctk.CTk):
                     "Download cancelado pelo usuário.",
                 )
             elif return_code == 0:
-                self._emit_job_update(
-                    job_id, "Concluído", 1.0, f"Salvo em: {job['output_dir']}"
-                )
+                expected_ext = expected_output_extension(job["format"])
+                valid_outputs = [
+                    path for path in reported_file_paths
+                    if path.suffix.casefold() == expected_ext and path.is_file()
+                ]
+                if not valid_outputs:
+                    found = ", ".join(sorted({path.suffix or "(sem extensão)" for path in reported_file_paths}))
+                    detail = (
+                        f"O yt-dlp terminou, mas não gerou um arquivo {expected_ext} válido. "
+                        f"Extensões informadas: {found or 'nenhuma'}. "
+                        "O item não será marcado como concluído."
+                    )
+                    self._emit_job_update(job_id, "Erro", 0.0, shorten(detail, 170))
+                else:
+                    job["file_path"] = str(valid_outputs[-1])
+                    self._emit_job_update(
+                        job_id, "Concluído", 1.0, f"Salvo em: {valid_outputs[-1]}"
+                    )
             else:
                 error_message = last_error or last_output or f"yt-dlp terminou com código {return_code}."
                 self._emit_job_update(
