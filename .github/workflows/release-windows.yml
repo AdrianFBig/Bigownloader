@@ -101,6 +101,52 @@ jobs:
           Write-Host "Executable size: $($file.Length) bytes"
           Write-Host "SHA-256: $hash"
 
+      - name: Smoke test the actual Windows interface
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = (Resolve-Path "dist/Bigownloader.exe").Path
+          $resultPath = Join-Path $env:RUNNER_TEMP "bigownloader-ui-smoke-test.json"
+          Remove-Item -LiteralPath $resultPath -Force -ErrorAction SilentlyContinue
+          $env:BIGOWNLOADER_SMOKE_TEST_RESULT = $resultPath
+
+          $process = Start-Process -FilePath $exe -WorkingDirectory (Get-Location).Path -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(30)
+            while (!(Test-Path -LiteralPath $resultPath) -and (Get-Date) -lt $deadline) {
+              Start-Sleep -Milliseconds 300
+              $process.Refresh()
+              if ($process.HasExited) {
+                throw "Bigownloader encerrou antes de criar a interface. ExitCode=$($process.ExitCode)"
+              }
+            }
+
+            if (!(Test-Path -LiteralPath $resultPath)) {
+              throw "A interface não confirmou a inicialização em 30 segundos."
+            }
+
+            $smoke = Get-Content -Raw -LiteralPath $resultPath | ConvertFrom-Json
+            Write-Host (ConvertTo-Json -InputObject $smoke -Depth 6)
+            if (!$smoke.success) {
+              throw "O teste de inicialização da interface falhou: $($smoke.error)"
+            }
+
+            $process.Refresh()
+            if (!$process.HasExited -and !$process.WaitForExit(10000)) {
+              throw "A interface foi aberta, mas não encerrou após finalizar o teste automatizado."
+            }
+            if ($process.ExitCode -ne 0) {
+              throw "Bigownloader encerrou com código $($process.ExitCode) após o teste da interface."
+            }
+          }
+          finally {
+            $process.Refresh()
+            if (!$process.HasExited) {
+              Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+            }
+            Remove-Item Env:BIGOWNLOADER_SMOKE_TEST_RESULT -ErrorAction SilentlyContinue
+          }
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
