@@ -1092,8 +1092,8 @@ class BigownloaderApp(ctk.CTk):
         except HTTPError as exc:
             if exc.code == 404:
                 message = (
-                    "Nenhuma Release pública foi encontrada. Publique uma versão em GitHub Releases. "
-                    "Como o repositório atual está privado, usuários sem acesso também não conseguem consultar as versões."
+                    "Ainda não há uma Release publicada neste repositório. "
+                    "Publique uma versão estável em GitHub Releases e anexe o arquivo Bigownloader.exe."
                 )
             elif exc.code == 403:
                 message = "O GitHub limitou ou negou a consulta. Tente novamente mais tarde."
