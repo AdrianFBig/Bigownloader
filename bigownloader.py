@@ -282,6 +282,11 @@ class BigownloaderApp(ctk.CTk):
         self.appearance_mode = "light" if "Claro" in selected else "dark"
         ctk.set_appearance_mode(self.appearance_mode)
         self._save_appearance_mode()
+        if hasattr(self, "footer_status"):
+            self.footer_status.configure(
+                text="●  Pronto para baixar!",
+                text_color=COLORS["success"],
+            )
 
     def _run_ui_smoke_test(self) -> None:
         """Confere a criação da janela, abas, logo e troca de temas no CI Windows."""
@@ -311,6 +316,16 @@ class BigownloaderApp(ctk.CTk):
             self._change_appearance_mode("Escuro")
             self.update_idletasks()
             checks["dark_theme_applies"] = self.appearance_mode == "dark"
+
+            # Exercita a navegação de todas as páginas como no uso normal.
+            for page_name in ("updates", "settings", "about", "home"):
+                self._show_page(page_name)
+                self.update_idletasks()
+            checks["sidebar_navigation_works"] = self.selected_page == "home"
+            checks["bulk_controls_created"] = all(
+                widget.winfo_exists()
+                for widget in (self.bulk_pause_button, self.bulk_resume_button, self.bulk_delete_button)
+            )
 
             result["checks"] = checks
             failed = [name for name, passed in checks.items() if not passed]
@@ -911,7 +926,7 @@ class BigownloaderApp(ctk.CTk):
     # ------------------------------------------------------------------
     def _clear_url_placeholder(self, _event: Any = None) -> None:
         placeholder = (
-            "Cole uma URL por linha. Você também pode importar um arquivo .txt com vários links."
+            "Cole uma URL por linha. Também é possível importar uma lista .txt."
         )
         if self.url_textbox.get("1.0", "end").strip() == placeholder:
             self.url_textbox.delete("1.0", "end")
