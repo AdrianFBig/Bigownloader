@@ -26,7 +26,7 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -802,7 +802,7 @@ class BigownloaderApp(ctk.CTk):
             "download:%(progress._percent_str)s | %(progress._speed_str)s | ETA %(progress._eta_str)s",
             "--yes-playlist", "--windows-filenames", "--ffmpeg-location",
             str(self.ffmpeg_path.parent), "-P", job["output_dir"],
-            "-o", "%(title)s [%(id)s].%(ext)s",
+            "-o", "%(title)s.%(ext)s",
         ]
         if job["format"] == "MP3":
             command.extend(["-x", "--audio-format", "mp3", "--audio-quality", "0"])
