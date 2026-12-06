@@ -10,10 +10,13 @@ Na página de Releases, baixe o arquivo **Bigownloader.exe** e abra-o com dois c
 
 > Atenção: o botão **Code > Download ZIP** baixa o código-fonte do projeto, não o programa executável. Para usar o aplicativo, baixe **Bigownloader.exe** em Releases.
 
-## Versão 1.3.4
+## Versão 1.3.5
 
 - Ícone B com seta de download na janela, no executável e no cabeçalho (azul no tema claro e branco no escuro).
 - Teste automatizado de inicialização da interface no Windows antes da publicação da Release.
+- Botão **Abrir local** em cada download concluído: abre o Explorador no arquivo baixado, sem apagá-lo.
+- Seleção múltipla com **Ctrl + clique** nos cartões da fila.
+- Ações em lote para pausar, continuar e apagar; apagar arquivos concluídos exige confirmação e remove o arquivo do disco.
 - Temas Claro Clean e Escuro Clean, com preferência salva entre as inicializações.
 - Aba **Sobre** com a história da criação do programa e a mensagem de disponibilização gratuita.
 - Os arquivos de saída usam somente o título: Nome do vídeo.mp3 ou Nome do vídeo.mp4.
