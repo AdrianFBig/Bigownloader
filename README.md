@@ -10,12 +10,14 @@ Na página de Releases, baixe o arquivo **Bigownloader.exe** e abra-o com dois c
 
 > Atenção: o botão **Code > Download ZIP** baixa o código-fonte do projeto, não o programa executável. Para usar o aplicativo, baixe **Bigownloader.exe** em Releases.
 
-## Versão 1.3.8
+## Versão 1.3.9
 
 - Ícone B com seta de download na janela, no executável e no cabeçalho (azul no tema claro e branco no escuro).
 - Teste automatizado de inicialização da interface no Windows antes da publicação da Release.
 - Aba Atualizações com histórico de Releases do GitHub: a versão mais recente inicia expandida e as anteriores ficam recolhidas; clique no título para abrir as notas de alteração.
 - A validação do build confere a consulta real do histórico de versões, encontra Bigownloader.exe e verifica a presença do SHA-256.
+- Downloads ignoram arquivos de configuração externos do yt-dlp e desativam explicitamente a gravação de thumbnails.
+- MP4 é remuxado para contêiner MP4; a fila só marca o item como concluído quando o arquivo final .mp4 ou .mp3 existe.
 - Interface redesenhada no estilo Minimalista: cabeçalho superior, seletor Claro/Escuro, menu lateral e tela inicial organizada.
 - Campo de URL com botão Colar, seletor de formato MP3/MP4 e pasta de destino.
 - Navegação lateral entre Início, Downloads, Atualizações, Configurações e Sobre.
