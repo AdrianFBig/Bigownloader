@@ -297,11 +297,13 @@ class BigownloaderApp(ctk.CTk):
                 "theme_selector_created": self.theme_selector.winfo_exists() == 1,
             }
 
-            self._change_appearance_mode("Claro")
+            self.theme_selector.set("Claro")
+            self._change_appearance_mode(self.theme_selector.get())
             self.update_idletasks()
             checks["light_theme_applies"] = self.appearance_mode == "light"
 
-            self._change_appearance_mode("Escuro")
+            self.theme_selector.set("Escuro")
+            self._change_appearance_mode(self.theme_selector.get())
             self.update_idletasks()
             checks["dark_theme_applies"] = self.appearance_mode == "dark"
 
