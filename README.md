@@ -10,9 +10,10 @@ Na página de Releases, baixe o arquivo **Bigownloader.exe** e abra-o com dois c
 
 > Atenção: o botão **Code > Download ZIP** baixa o código-fonte do projeto, não o programa executável. Para usar o aplicativo, baixe **Bigownloader.exe** em Releases.
 
-## Versão 1.3.3
+## Versão 1.3.4
 
-- Novo ícone B com seta de download na janela, no executável e no cabeçalho da interface.
+- Ícone B com seta de download na janela, no executável e no cabeçalho (azul no tema claro e branco no escuro).
+- Teste automatizado de inicialização da interface no Windows antes da publicação da Release.
 - Temas Claro Clean e Escuro Clean, com preferência salva entre as inicializações.
 - Aba **Sobre** com a história da criação do programa e a mensagem de disponibilização gratuita.
 - Os arquivos de saída usam somente o título: Nome do vídeo.mp3 ou Nome do vídeo.mp4.
@@ -60,13 +61,13 @@ Executar durante o desenvolvimento:
 
 ## Compilar o executável portátil manualmente
 
-Requer Python instalado. Dê dois cliques em Build_Bigownloader.bat. O script baixa yt-dlp e FFmpeg quando não os encontra na pasta bin, instala as dependências, prepara o ícone e compila o aplicativo.
+Requer Python 3.11+ instalado e acessível pelo PATH ou pelo launcher py. Dê dois cliques em Build_Bigownloader.bat. O script verifica o Python antes de começar, baixa yt-dlp e FFmpeg quando não os encontra na pasta bin, instala as dependências, prepara o ícone e compila o aplicativo. Um runtime portátil antigo quebrado não é reutilizado.
 
 O executável será criado em dist/Bigownloader.exe. A compilação inclui os dados de tema do CustomTkinter e os componentes necessários para baixar e converter mídia.
 
 ## Publicar atualizações
 
-A cada atualização publicada na branch main, o GitHub Actions compila o executável Windows e publica uma GitHub Release com o arquivo Bigownloader.exe e seu SHA-256.
+A cada atualização publicada na branch main, o GitHub Actions compila o executável Windows, abre a interface em um teste automatizado (conferindo janela, três abas, ícone e troca de temas) e só então publica uma GitHub Release com o arquivo Bigownloader.exe e seu SHA-256.
 
 A aba **Atualizações** consulta:
 
