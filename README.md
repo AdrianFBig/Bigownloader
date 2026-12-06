@@ -11,6 +11,8 @@ Aplicativo desktop para Windows, desenvolvido por Adrian Big, para gerenciar dow
 - Importação de listas `.txt` (UTF-8 e Windows-1252).
 - Ignora URLs repetidas durante a mesma sessão.
 - Fila sequencial com status e progresso.
+- Botão **Pausar/Continuar** por download (suspende yt-dlp e processos filhos, incluindo FFmpeg).
+- Botão **Cancelar** para itens aguardando ou em execução.
 - MP3 (extração e conversão de áudio) e MP4 (vídeo com áudio).
 - Expansão de playlists pelo yt-dlp.
 - Escolha da pasta de destino.
@@ -22,7 +24,7 @@ Requer Windows 10/11 de 64 bits e Python 3.11 ou superior.
 
 ```bat
 py -m pip install --upgrade pip
-py -m pip install customtkinter pyinstaller
+py -m pip install customtkinter pillow psutil pyinstaller
 ```
 
 Coloque os binários de terceiros nesta estrutura:
