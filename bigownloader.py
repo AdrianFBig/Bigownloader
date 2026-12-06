@@ -26,7 +26,7 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -229,6 +229,7 @@ class BigownloaderApp(ctk.CTk):
         self.queued_url_keys: set[str] = set()
 
         self._closing = False
+        self._smoke_test_result_path = os.environ.get("BIGOWNLOADER_SMOKE_TEST_RESULT", "").strip()
         self._active_process: subprocess.Popen[str] | None = None
         self._active_job_id: str | None = None
         self._process_lock = threading.Lock()
@@ -246,8 +247,11 @@ class BigownloaderApp(ctk.CTk):
         self.worker_thread.start()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._process_ui_events)
-        self.after(700, self._ensure_desktop_shortcut)
-        self.after(1200, self.check_for_updates)
+        if self._smoke_test_result_path:
+            self.after(1800, self._run_ui_smoke_test)
+        else:
+            self.after(700, self._ensure_desktop_shortcut)
+            self.after(1200, self.check_for_updates)
         self._refresh_summary()
 
     def _load_appearance_mode(self) -> str:
@@ -278,6 +282,47 @@ class BigownloaderApp(ctk.CTk):
         ctk.set_appearance_mode(self.appearance_mode)
         self._save_appearance_mode()
 
+    def _run_ui_smoke_test(self) -> None:
+        """Confere a criação da janela, abas, logo e troca de temas no CI Windows."""
+        result: dict[str, Any] = {"success": False, "version": APP_VERSION}
+        try:
+            self.update_idletasks()
+            checks = {
+                "window_created": bool(self.winfo_exists()),
+                "downloads_tab_created": bool(self.downloads_tab.winfo_exists()),
+                "updates_tab_created": bool(self.updates_tab.winfo_exists()),
+                "about_tab_created": bool(self.about_tab.winfo_exists()),
+                "logo_loaded": self.app_logo_image is not None,
+                "icon_file_found": self.icon_path is not None and self.icon_path.is_file(),
+                "theme_selector_created": self.theme_selector.winfo_exists() == 1,
+            }
+
+            self._change_appearance_mode("Claro")
+            self.update_idletasks()
+            checks["light_theme_applies"] = self.appearance_mode == "light"
+
+            self._change_appearance_mode("Escuro")
+            self.update_idletasks()
+            checks["dark_theme_applies"] = self.appearance_mode == "dark"
+
+            result["checks"] = checks
+            failed = [name for name, passed in checks.items() if not passed]
+            if failed:
+                raise RuntimeError("Falha nas verificações da interface: " + ", ".join(failed))
+            result["success"] = True
+        except Exception as exc:
+            result["error"] = f"{type(exc).__name__}: {exc}"
+
+        try:
+            Path(self._smoke_test_result_path).write_text(
+                json.dumps(result, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+        self.after(300, self.destroy)
+
     # ------------------------------------------------------------------
     # Interface
     # ------------------------------------------------------------------
@@ -292,8 +337,12 @@ class BigownloaderApp(ctk.CTk):
         if self.icon_path:
             try:
                 logo = Image.open(self.icon_path).convert("RGBA")
+                # O arquivo tem o símbolo branco; no tema claro, usamos o mesmo
+                # alfa com azul para manter contraste sobre o cabeçalho branco.
+                light_logo = Image.new("RGBA", logo.size, "#2878E5")
+                light_logo.putalpha(logo.getchannel("A"))
                 self.app_logo_image = ctk.CTkImage(
-                    light_image=logo, dark_image=logo, size=(58, 58)
+                    light_image=light_logo, dark_image=logo, size=(58, 58)
                 )
                 ctk.CTkLabel(
                     header, text="", image=self.app_logo_image
