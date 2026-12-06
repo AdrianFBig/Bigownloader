@@ -26,10 +26,13 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.3.7"
+APP_VERSION = "1.3.8"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
+)
+GITHUB_RELEASES_API = (
+    f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases?per_page=20"
 )
 GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPOSITORY}/releases"
 
@@ -221,6 +224,41 @@ def fetch_latest_release_payload(timeout: int = 20) -> dict[str, Any]:
     return payload
 
 
+def fetch_release_history_payload(timeout: int = 25, limit: int = 12) -> list[dict[str, Any]]:
+    """Busca o histórico público de Releases estáveis, da mais recente para a mais antiga."""
+    request = Request(
+        GITHUB_RELEASES_API,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "Bigownloader-Updater/1.0",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Cache-Control": "no-cache",
+        },
+        method="GET",
+    )
+    with urlopen(request, timeout=timeout) as response:
+        status = getattr(response, "status", 200)
+        if status != 200:
+            raise RuntimeError(f"GitHub retornou HTTP {status} ao consultar o histórico.")
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, list):
+        raise ValueError("O GitHub retornou um histórico de versões inválido.")
+    stable = [
+        release for release in payload
+        if isinstance(release, dict)
+        and not release.get("draft")
+        and not release.get("prerelease")
+        and str(release.get("tag_name") or "").strip()
+    ]
+    stable.sort(
+        key=lambda release: str(
+            release.get("published_at") or release.get("created_at") or ""
+        ),
+        reverse=True,
+    )
+    return stable[:max(1, limit)]
+
+
 def find_release_executable_asset(payload: dict[str, Any]) -> dict[str, Any] | None:
     """Localiza o executável da Release sem depender da ordem dos anexos."""
     assets = payload.get("assets")
@@ -279,6 +317,9 @@ class BigownloaderApp(ctk.CTk):
         self._update_download_running = False
         self.latest_release: dict[str, Any] | None = None
         self.latest_asset: dict[str, Any] | None = None
+        self.release_history: list[dict[str, Any]] = []
+        self.expanded_release_tag: str | None = None
+        self.release_history_widgets: dict[str, dict[str, Any]] = {}
 
         self._build_interface()
         self.worker_thread = threading.Thread(
@@ -386,6 +427,25 @@ class BigownloaderApp(ctk.CTk):
                 raise RuntimeError("A Release não contém Bigownloader.exe com SHA-256.")
             self._apply_update_result(update_event)
             checks["update_status_rendered"] = bool(self.latest_version_label.cget("text"))
+            history = update_event.get("release_history") or []
+            checks["update_history_loaded"] = len(history) > 0
+            first_tag = str(history[0].get("tag_name") or "") if history else ""
+            checks["latest_release_expanded_by_default"] = (
+                bool(first_tag)
+                and self.expanded_release_tag == first_tag
+                and self.release_history_widgets.get(first_tag, {}).get("body") is not None
+            )
+            if len(history) > 1:
+                older_tag = str(history[1].get("tag_name") or "")
+                self._toggle_release_notes(older_tag)
+                self.update_idletasks()
+                checks["older_release_expands_on_click"] = (
+                    self.expanded_release_tag == older_tag
+                    and self.release_history_widgets.get(older_tag, {}).get("body") is not None
+                    and self.release_history_widgets.get(first_tag, {}).get("body") is None
+                )
+                self._toggle_release_notes(older_tag)
+                checks["latest_release_reopens"] = self.expanded_release_tag == first_tag
 
             result["checks"] = checks
             failed = [name for name, passed in checks.items() if not passed]
@@ -802,7 +862,6 @@ class BigownloaderApp(ctk.CTk):
     def _build_updates_tab(self) -> None:
         tab = self.updates_tab
         tab.grid_columnconfigure(0, weight=1)
-        tab.grid_rowconfigure(2, weight=1)
 
         intro = ctk.CTkFrame(
             tab, fg_color=COLORS["surface"], corner_radius=16,
@@ -812,11 +871,11 @@ class BigownloaderApp(ctk.CTk):
         intro.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             intro, text="ATUALIZAÇÕES DO BIGOWNLOADER",
-            font=ctk.CTkFont(size=12, weight="bold"), text_color=COLORS["text"],
+            font=ctk.CTkFont(size=14, weight="bold"), text_color=COLORS["text"],
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(17, 5))
         ctk.CTkLabel(
             intro,
-            text="O aplicativo consulta a publicação mais recente no GitHub Releases.",
+            text="Confira a versão instalada, procure novas versões e consulte o histórico de alterações.",
             font=ctk.CTkFont(size=12), text_color=COLORS["muted"],
         ).grid(row=1, column=0, sticky="w", padx=18, pady=(0, 14))
 
@@ -841,7 +900,7 @@ class BigownloaderApp(ctk.CTk):
         self.latest_version_label.grid(row=0, column=1, sticky="w", padx=18, pady=(15, 3))
         self.update_status_label = ctk.CTkLabel(
             version_card,
-            text="Verificação automática ao iniciar ou manualmente pelo botão abaixo.",
+            text="Verifique se existe uma nova versão publicada no GitHub.",
             font=ctk.CTkFont(size=11), text_color=COLORS["muted"],
             justify="left", wraplength=620,
         )
@@ -851,41 +910,39 @@ class BigownloaderApp(ctk.CTk):
             tab, fg_color=COLORS["surface"], corner_radius=16,
             border_width=1, border_color=COLORS["border"],
         )
-        notes_card.grid(row=2, column=0, sticky="nsew", padx=8, pady=(0, 12))
+        notes_card.grid(row=2, column=0, sticky="ew", padx=8, pady=(0, 12))
         notes_card.grid_columnconfigure(0, weight=1)
-        notes_card.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(
-            notes_card, text="NOTAS DA VERSÃO",
-            font=ctk.CTkFont(size=11, weight="bold"), text_color=COLORS["muted"],
+            notes_card, text="HISTÓRICO DE VERSÕES",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color=COLORS["muted"],
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(15, 8))
-        self.release_notes = ctk.CTkTextbox(
-            notes_card, corner_radius=9, border_width=1,
-            border_color=COLORS["border"], fg_color=COLORS["card_inset"],
-            text_color=COLORS["text"], font=ctk.CTkFont(size=12), wrap="word",
+        self.release_history_frame = ctk.CTkScrollableFrame(
+            notes_card, fg_color=COLORS["card_inset"], corner_radius=10,
+            scrollbar_button_color=COLORS["scrollbar"],
+            scrollbar_button_hover_color=COLORS["scrollbar_hover"],
+            height=300,
         )
-        self.release_notes.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 14))
-        self.release_notes.insert(
-            "1.0",
-            "• Campo de lista com uma URL por linha.\n"
-            "• Importação de listas de arquivos .txt.\n"
-            "• Remoção de links duplicados.\n"
-            "• Suporte à expansão de playlists pelo yt-dlp.\n"
-            "• Nova aba de atualização conectada ao GitHub Releases.\n\n"
-            "A primeira versão pública ainda precisa ser publicada em GitHub Releases.",
+        self.release_history_frame.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 14))
+        self.release_history_frame.grid_columnconfigure(0, weight=1)
+        self.release_history_placeholder = ctk.CTkLabel(
+            self.release_history_frame,
+            text="O histórico de versões será carregado ao verificar atualizações.",
+            font=ctk.CTkFont(size=12), text_color=COLORS["muted"],
         )
-        self.release_notes.configure(state="disabled")
+        self.release_history_placeholder.grid(row=0, column=0, padx=16, pady=24)
 
         update_actions = ctk.CTkFrame(tab, fg_color="transparent")
         update_actions.grid(row=3, column=0, sticky="ew", padx=8, pady=(0, 5))
         update_actions.grid_columnconfigure(0, weight=1)
         self.check_update_button = ctk.CTkButton(
             update_actions, text="Verificar atualizações", width=190, height=40,
-            corner_radius=10, fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
+            corner_radius=10, fg_color=COLORS["button_secondary"],
+            hover_color=COLORS["button_secondary_hover"],
             command=self.check_for_updates,
         )
         self.check_update_button.grid(row=0, column=0, sticky="w")
         self.install_update_button = ctk.CTkButton(
-            update_actions, text="Baixar e instalar atualização",
+            update_actions, text="Aguardando verificação",
             width=240, height=40, corner_radius=10,
             fg_color=COLORS["primary"], hover_color=COLORS["primary_hover"],
             state="disabled", command=self.download_and_install_update,
@@ -899,9 +956,64 @@ class BigownloaderApp(ctk.CTk):
         )
         self.github_release_link.grid(row=0, column=2, sticky="e", padx=(10, 0))
         ctk.CTkLabel(
-            tab, text=APP_CREDIT, font=ctk.CTkFont(size=11),
-            text_color=COLORS["muted"],
+            tab, text=APP_CREDIT, font=ctk.CTkFont(size=11), text_color=COLORS["muted"],
         ).grid(row=4, column=0, sticky="w", padx=8, pady=(9, 3))
+
+    def _render_release_history(self) -> None:
+        """Mostra só os títulos; expande as notas de uma versão por vez."""
+        for child in self.release_history_frame.winfo_children():
+            child.destroy()
+        self.release_history_widgets.clear()
+
+        if not self.release_history:
+            ctk.CTkLabel(
+                self.release_history_frame,
+                text="Nenhuma versão foi encontrada no histórico do GitHub.",
+                font=ctk.CTkFont(size=12), text_color=COLORS["muted"],
+            ).grid(row=0, column=0, padx=16, pady=24)
+            return
+
+        for index, release in enumerate(self.release_history):
+            tag = str(release.get("tag_name") or "versão")
+            title = str(release.get("name") or f"Bigownloader {tag}").strip()
+            body_text = str(release.get("body") or "Nenhuma alteração foi descrita nesta versão.").strip()
+            expanded = tag == self.expanded_release_tag
+
+            card = ctk.CTkFrame(
+                self.release_history_frame,
+                fg_color=COLORS["surface"], corner_radius=10,
+                border_width=1, border_color=COLORS["primary"] if expanded else COLORS["border"],
+            )
+            card.grid(row=index, column=0, sticky="ew", padx=4, pady=4)
+            card.grid_columnconfigure(0, weight=1)
+            header = ctk.CTkButton(
+                card, text=f"{'⌄' if expanded else '›'}   {title}",
+                anchor="w", height=42, corner_radius=8,
+                fg_color=COLORS["accent_bg"] if expanded else "transparent",
+                hover_color=COLORS["surface_alt"],
+                text_color=COLORS["text"],
+                font=ctk.CTkFont(size=13, weight="bold"),
+                command=lambda selected_tag=tag: self._toggle_release_notes(selected_tag),
+            )
+            header.grid(row=0, column=0, sticky="ew", padx=5, pady=5)
+
+            body = None
+            if expanded:
+                body = ctk.CTkLabel(
+                    card, text=body_text, anchor="w", justify="left",
+                    wraplength=850, font=ctk.CTkFont(size=12),
+                    text_color=COLORS["text"],
+                )
+                body.grid(row=1, column=0, sticky="ew", padx=18, pady=(2, 14))
+            self.release_history_widgets[tag] = {
+                "card": card, "header": header, "body": body,
+            }
+
+    def _toggle_release_notes(self, tag: str) -> None:
+        self.expanded_release_tag = None if self.expanded_release_tag == tag else tag
+        self._render_release_history()
+
+    def _build_settings_page(self) -> None:
 
     def _build_settings_page(self) -> None:
         page = self.settings_page
@@ -1640,7 +1752,10 @@ class BigownloaderApp(ctk.CTk):
 
     def _update_check_worker(self) -> None:
         try:
-            payload = fetch_latest_release_payload(timeout=25)
+            history = fetch_release_history_payload(timeout=25, limit=12)
+            if not history:
+                history = [fetch_latest_release_payload(timeout=25)]
+            payload = history[0]
             tag = str(payload["tag_name"]).strip()
             is_newer = version_tuple(tag) > version_tuple(APP_VERSION)
             executable_asset = find_release_executable_asset(payload)
@@ -1648,6 +1763,7 @@ class BigownloaderApp(ctk.CTk):
                 "type": "update_result", "success": True,
                 "latest_version": tag, "is_newer": is_newer,
                 "release": payload, "asset": executable_asset,
+                "release_history": history,
                 "message": (
                     f"Nova versão {tag} disponível."
                     if is_newer else f"Você já está na versão mais recente ({tag})."
@@ -1690,11 +1806,11 @@ class BigownloaderApp(ctk.CTk):
         latest_version = event["latest_version"]
         self.latest_version_label.configure(text=f"Versão disponível: {latest_version}")
 
-        notes = str(release.get("body") or "Sem notas da versão publicadas.").strip()
-        self.release_notes.configure(state="normal")
-        self.release_notes.delete("1.0", "end")
-        self.release_notes.insert("1.0", notes)
-        self.release_notes.configure(state="disabled")
+        self.release_history = event.get("release_history") or [release]
+        if not self.release_history:
+            self.release_history = [release]
+        self.expanded_release_tag = str(self.release_history[0].get("tag_name") or "")
+        self._render_release_history()
 
         if not event["is_newer"]:
             self.update_status_label.configure(
