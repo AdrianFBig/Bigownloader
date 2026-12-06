@@ -26,7 +26,7 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -227,6 +227,7 @@ class BigownloaderApp(ctk.CTk):
         self.jobs: dict[str, dict[str, Any]] = {}
         self.job_widgets: dict[str, dict[str, Any]] = {}
         self.queued_url_keys: set[str] = set()
+        self.selected_job_ids: set[str] = set()
 
         self._closing = False
         self._smoke_test_result_path = os.environ.get("BIGOWNLOADER_SMOKE_TEST_RESULT", "").strip()
@@ -544,7 +545,32 @@ class BigownloaderApp(ctk.CTk):
             text="Aguardando: 0   •   Baixando: 0   •   Concluídos: 0   •   Erros: 0",
             font=ctk.CTkFont(size=10), text_color=COLORS["muted"],
         )
-        self.list_hint.grid(row=0, column=1, sticky="e")
+        self.list_hint.grid(row=0, column=1, sticky="e", padx=(8, 12))
+        bulk_actions = ctk.CTkFrame(list_header, fg_color="transparent")
+        bulk_actions.grid(row=0, column=2, sticky="e")
+        self.selection_label = ctk.CTkLabel(
+            bulk_actions, text="0 selecionados", font=ctk.CTkFont(size=10),
+            text_color=COLORS["muted"],
+        )
+        self.selection_label.pack(side="left", padx=(0, 8))
+        self.bulk_pause_button = ctk.CTkButton(
+            bulk_actions, text="Pausar", width=66, height=27,
+            fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
+            command=lambda: self._bulk_job_action("pause"),
+        )
+        self.bulk_pause_button.pack(side="left", padx=2)
+        self.bulk_resume_button = ctk.CTkButton(
+            bulk_actions, text="Continuar", width=78, height=27,
+            fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
+            command=lambda: self._bulk_job_action("resume"),
+        )
+        self.bulk_resume_button.pack(side="left", padx=2)
+        self.bulk_delete_button = ctk.CTkButton(
+            bulk_actions, text="Apagar", width=66, height=27,
+            fg_color=COLORS["cancel"], hover_color=COLORS["cancel_hover"],
+            command=lambda: self._bulk_job_action("delete"),
+        )
+        self.bulk_delete_button.pack(side="left", padx=2)
         self.scroll_frame = ctk.CTkScrollableFrame(
             list_card, fg_color=COLORS["card_inset"], corner_radius=11,
             scrollbar_button_color=COLORS["scrollbar"],
@@ -851,6 +877,7 @@ class BigownloaderApp(ctk.CTk):
                 "cancel_event": threading.Event(),
                 "paused": False,
                 "can_pause": False,
+                "file_path": None,
             }
             self.queued_url_keys.add(key)
             self.jobs[job_id] = job
@@ -885,14 +912,18 @@ class BigownloaderApp(ctk.CTk):
         )
         card.grid(row=row_number, column=0, sticky="ew", padx=4, pady=5)
         card.grid_columnconfigure(0, weight=1)
+        card.bind("<Button-1>", lambda event, jid=job["id"]: self._select_job_from_click(event, jid))
         top = ctk.CTkFrame(card, fg_color="transparent")
+        top.bind("<Button-1>", lambda event, jid=job["id"]: self._select_job_from_click(event, jid))
         top.grid(row=0, column=0, sticky="ew", padx=13, pady=(10, 5))
         top.grid_columnconfigure(0, weight=1)
 
-        ctk.CTkLabel(
+        url_label = ctk.CTkLabel(
             top, text=shorten(job["url"], 105), anchor="w",
             font=ctk.CTkFont(size=12, weight="bold"), text_color=COLORS["text"],
-        ).grid(row=0, column=0, sticky="ew")
+        )
+        url_label.grid(row=0, column=0, sticky="ew")
+        url_label.bind("<Button-1>", lambda event, jid=job["id"]: self._select_job_from_click(event, jid))
         ctk.CTkLabel(
             top, text=job["format"], width=48, height=25, corner_radius=7,
             fg_color=COLORS["format_badge"], text_color=COLORS["format_text"],
@@ -919,6 +950,13 @@ class BigownloaderApp(ctk.CTk):
             command=lambda job_id=job["id"]: self._cancel_job(job_id),
         )
         cancel_button.grid(row=0, column=4)
+        open_button = ctk.CTkButton(
+            top, text="Abrir local", width=88, height=28, corner_radius=7,
+            fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
+            font=ctk.CTkFont(size=10, weight="bold"), state="disabled",
+            command=lambda job_id=job["id"]: self._open_job_location(job_id),
+        )
+        open_button.grid(row=0, column=5, padx=(6, 0))
 
         progress = ctk.CTkProgressBar(
             card, height=7, corner_radius=5, fg_color=COLORS["progress_bg"],
@@ -935,7 +973,107 @@ class BigownloaderApp(ctk.CTk):
             "card": card, "status": status_label,
             "progress": progress, "detail": detail_label,
             "pause": pause_button, "cancel": cancel_button,
+            "open": open_button,
         }
+        self._refresh_selection_controls()
+
+    def _select_job_from_click(self, event: Any, job_id: str) -> None:
+        # Ctrl+clique adiciona/remove um item sem perder os demais selecionados.
+        ctrl_pressed = bool(int(getattr(event, "state", 0)) & 0x0004)
+        if not ctrl_pressed:
+            self.selected_job_ids.clear()
+        if job_id in self.selected_job_ids and ctrl_pressed:
+            self.selected_job_ids.remove(job_id)
+        else:
+            self.selected_job_ids.add(job_id)
+        self._refresh_selection_controls()
+
+    def _refresh_selection_controls(self) -> None:
+        selected = [jid for jid in self.selected_job_ids if jid in self.jobs]
+        self.selected_job_ids.intersection_update(self.jobs)
+        if hasattr(self, "selection_label"):
+            self.selection_label.configure(text=f"{len(selected)} selecionados")
+        for jid, widgets in self.job_widgets.items():
+            is_selected = jid in self.selected_job_ids
+            widgets["card"].configure(
+                border_width=2 if is_selected else 1,
+                border_color=COLORS["primary"] if is_selected else COLORS["border"],
+            )
+        if hasattr(self, "bulk_pause_button"):
+            self.bulk_pause_button.configure(state="normal" if selected else "disabled")
+            self.bulk_resume_button.configure(state="normal" if selected else "disabled")
+            self.bulk_delete_button.configure(state="normal" if selected else "disabled")
+
+    def _open_job_location(self, job_id: str) -> None:
+        job = self.jobs.get(job_id)
+        if not job or job.get("status") != "Concluído":
+            return
+        path_value = job.get("file_path")
+        target = Path(path_value) if path_value else Path(job["output_dir"])
+        try:
+            if path_value and target.is_file():
+                subprocess.Popen(["explorer.exe", "/select,", str(target)])
+            else:
+                target.mkdir(parents=True, exist_ok=True)
+                os.startfile(str(target))  # type: ignore[attr-defined]
+        except (OSError, FileNotFoundError) as exc:
+            messagebox.showerror(APP_NAME, f"Não foi possível abrir o local do arquivo:\\n{exc}", parent=self)
+
+    def _bulk_job_action(self, action: str) -> None:
+        selected = [jid for jid in self.selected_job_ids if jid in self.jobs]
+        if not selected:
+            return
+        if action == "delete":
+            completed = [jid for jid in selected if self.jobs[jid]["status"] == "Concluído"]
+            pending = [jid for jid in selected if jid not in completed]
+            prompt = (
+                f"Apagar permanentemente {len(completed)} arquivo(s) baixado(s) e remover "
+                f"{len(pending)} item(ns) ainda não concluído(s)?\n\n"
+                "Esta ação não pode ser desfeita."
+            )
+            if not messagebox.askyesno(APP_NAME, prompt, parent=self):
+                return
+            errors = []
+            for jid in selected:
+                job = self.jobs.get(jid)
+                if not job:
+                    continue
+                if job["status"] == "Concluído":
+                    file_value = job.get("file_path")
+                    if file_value:
+                        try:
+                            Path(file_value).unlink(missing_ok=True)
+                        except OSError as exc:
+                            errors.append(f"{Path(file_value).name}: {exc}")
+                            continue
+                else:
+                    self._cancel_job(jid)
+                widgets = self.job_widgets.pop(jid, None)
+                if widgets:
+                    widgets["card"].destroy()
+                self.queued_url_keys.discard(job["url"].casefold())
+                self.jobs.pop(jid, None)
+                self.selected_job_ids.discard(jid)
+            if errors:
+                messagebox.showwarning(APP_NAME, "Alguns arquivos não puderam ser apagados:\\n" + "\\n".join(errors), parent=self)
+            if not self.jobs:
+                self.empty_label = ctk.CTkLabel(
+                    self.scroll_frame,
+                    text="Sua lista está vazia. Cole vários links ou importe um arquivo .txt.",
+                    font=ctk.CTkFont(size=13), text_color=COLORS["muted"],
+                )
+                self.empty_label.grid(row=0, column=0, padx=20, pady=46)
+        else:
+            for jid in selected:
+                job = self.jobs.get(jid)
+                if not job:
+                    continue
+                if action == "pause" and job["status"] == "Baixando...":
+                    self._toggle_pause_job(jid)
+                elif action == "resume" and job["status"] == "Pausado":
+                    self._toggle_pause_job(jid)
+        self._refresh_selection_controls()
+        self._refresh_summary()
 
     def _refresh_summary(self) -> None:
         total = len(self.jobs)
@@ -968,6 +1106,7 @@ class BigownloaderApp(ctk.CTk):
         else:
             widgets["pause"].configure(text="Pausar", state="disabled")
         widgets["cancel"].configure(state="disabled" if terminal else "normal")
+        widgets["open"].configure(state="normal" if status == "Concluído" else "disabled")
 
     # ------------------------------------------------------------------
     # Worker de downloads
@@ -1009,6 +1148,7 @@ class BigownloaderApp(ctk.CTk):
             "--yes-playlist", "--windows-filenames", "--ffmpeg-location",
             str(self.ffmpeg_path.parent), "-P", job["output_dir"],
             "-o", "%(title)s.%(ext)s",
+            "--print", "after_move:BIGOWNLOADER_FILE:%(filepath)s",
         ]
         if job["format"] == "MP3":
             command.extend(["-x", "--audio-format", "mp3", "--audio-quality", "0"])
@@ -1054,6 +1194,10 @@ class BigownloaderApp(ctk.CTk):
                     break
                 line = raw_line.strip()
                 if not line:
+                    continue
+                if line.startswith("BIGOWNLOADER_FILE:"):
+                    job["file_path"] = line.split(":", 1)[1].strip()
+                    self.ui_events.put({"type": "file_path", "id": job_id, "path": job["file_path"]})
                     continue
                 last_output = line
                 if "ERROR:" in line.upper() or line.upper().startswith("ERROR"):
@@ -1535,6 +1679,13 @@ try {{
                 event_type = event.get("type")
                 if event_type == "job_update":
                     self._apply_job_update(event)
+                elif event_type == "file_path":
+                    job = self.jobs.get(event["id"])
+                    widgets = self.job_widgets.get(event["id"])
+                    if job:
+                        job["file_path"] = event["path"]
+                    if widgets:
+                        widgets["open"].configure(state="normal")
                 elif event_type == "process_ready":
                     job = self.jobs.get(event["id"])
                     if job:
