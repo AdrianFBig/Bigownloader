@@ -26,12 +26,47 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
 )
 GITHUB_RELEASES_PAGE = f"https://github.com/{GITHUB_REPOSITORY}/releases"
+
+# Pares de cores no formato (claro, escuro), reconhecidos pelo CustomTkinter.
+COLORS: dict[str, tuple[str, str]] = {
+    "window": ("#F4F6FA", "#10151D"),
+    "surface": ("#FFFFFF", "#18212D"),
+    "surface_alt": ("#F1F5FA", "#202B39"),
+    "border": ("#DDE5EF", "#2B394A"),
+    "input_border": ("#C9D5E3", "#34465D"),
+    "field": ("#FAFBFD", "#0B1422"),
+    "card_inset": ("#F5F8FC", "#0D1726"),
+    "text": ("#182230", "#EEF3FA"),
+    "muted": ("#68778B", "#9BA8BA"),
+    "subtle": ("#7A8798", "#8291A6"),
+    "accent_text": ("#2457A6", "#A9C7FF"),
+    "accent_bg": ("#E7EFFB", COLORS["accent_bg"]),
+    "primary": ("#2878E5", "#2878E5"),
+    "primary_hover": ("#1F65C4", "#1F65C4"),
+    "button_secondary": ("#E8EEF6", COLORS["button_secondary"]),
+    "button_secondary_hover": ("#D8E3F0", COLORS["button_secondary_hover"]),
+    "format_badge": ("#E4EEFC", "#203D62"),
+    "format_text": ("#2457A6", "#B9D7FF"),
+    "warning": ("#946200", "#E6BD75"),
+    "info": ("#2363B8", "#7DB7FF"),
+    "success": ("#1C7C43", "#73D6A0"),
+    "danger": ("#C62828", "#FF8585"),
+    "neutral": ("#64748B", "#AAB4C2"),
+    "pause": ("#DBE7F5", COLORS["pause"]),
+    "pause_hover": ("#CBDCF0", "#365A7D"),
+    "cancel": ("#FCE8EA", "#713B46"),
+    "cancel_hover": ("#F8D4D9", "#944A59"),
+    "progress_bg": ("#DFE6EF", "#26364B"),
+    "scrollbar": ("#CBD5E1", "#2A3D57"),
+    "scrollbar_hover": ("#AEBCCD", "#3B5678"),
+    "outline_hover": ("#DDE6F2", "#17263A"),
+}
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -107,6 +142,12 @@ def find_bundled_executable(filename: str) -> Path | None:
     return None
 
 
+def user_settings_path() -> Path:
+    """Caminho das preferências do usuário, fora da pasta de instalação."""
+    config_root = Path(os.getenv("APPDATA") or (Path.home() / ".config"))
+    return config_root / APP_NAME / "settings.json"
+
+
 def default_download_folder() -> Path:
     downloads = Path.home() / "Downloads"
     try:
@@ -161,10 +202,12 @@ def quote_powershell(value: str) -> str:
 class BigownloaderApp(ctk.CTk):
     def __init__(self) -> None:
         super().__init__()
+        self.appearance_mode = self._load_appearance_mode()
+        ctk.set_appearance_mode(self.appearance_mode)
         self.title(APP_NAME)
         self.geometry("1120x800")
         self.minsize(900, 680)
-        self.configure(fg_color="#0b1220")
+        self.configure(fg_color=COLORS["window"])
 
         self.download_dir = default_download_folder()
         self.ytdlp_path = find_bundled_executable("yt-dlp.exe")
@@ -207,6 +250,34 @@ class BigownloaderApp(ctk.CTk):
         self.after(1200, self.check_for_updates)
         self._refresh_summary()
 
+    def _load_appearance_mode(self) -> str:
+        """Restaura o tema escolhido anteriormente; usa escuro como padrão."""
+        try:
+            settings = json.loads(user_settings_path().read_text(encoding="utf-8"))
+            if isinstance(settings, dict) and settings.get("appearance_mode") == "light":
+                return "light"
+        except (OSError, ValueError, TypeError):
+            pass
+        return "dark"
+
+    def _save_appearance_mode(self) -> None:
+        """Salva a preferência de tema para as próximas inicializações."""
+        try:
+            path = user_settings_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({"appearance_mode": self.appearance_mode}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            # A troca de tema continua funcionando mesmo se não for possível salvar.
+            pass
+
+    def _change_appearance_mode(self, selected: str) -> None:
+        self.appearance_mode = "light" if selected == "Claro" else "dark"
+        ctk.set_appearance_mode(self.appearance_mode)
+        self._save_appearance_mode()
+
     # ------------------------------------------------------------------
     # Interface
     # ------------------------------------------------------------------
@@ -234,44 +305,68 @@ class BigownloaderApp(ctk.CTk):
             header,
             text=APP_NAME,
             font=ctk.CTkFont(family="Segoe UI", size=30, weight="bold"),
-            text_color="#f4f7fb",
+            text_color=COLORS["text"],
         ).grid(row=0, column=1, sticky="w")
         ctk.CTkLabel(
             header,
             text="Sua fila de mídia, simples e organizada.",
             font=ctk.CTkFont(size=13),
-            text_color="#91a0b5",
+            text_color=COLORS["muted"],
         ).grid(row=1, column=1, sticky="w", pady=(3, 0))
 
         self.queue_counter = ctk.CTkLabel(
             header,
             text="0 itens na fila",
             font=ctk.CTkFont(size=12, weight="bold"),
-            text_color="#a9c7ff",
-            fg_color="#142641",
+            text_color=COLORS["accent_text"],
+            fg_color=COLORS["accent_bg"],
             corner_radius=18,
             padx=14,
             pady=8,
         )
-        self.queue_counter.grid(row=0, column=2, rowspan=2, sticky="e")
+        self.queue_counter.grid(row=0, column=3, rowspan=2, sticky="e", padx=(16, 0))
+
+        ctk.CTkLabel(
+            header, text="TEMA",
+            font=ctk.CTkFont(size=9, weight="bold"), text_color=COLORS["muted"],
+        ).grid(row=0, column=2, sticky="e", pady=(0, 3))
+        self.theme_selector = ctk.CTkSegmentedButton(
+            header,
+            values=["Claro", "Escuro"],
+            width=150,
+            height=30,
+            corner_radius=8,
+            selected_color=COLORS["primary"],
+            selected_hover_color=COLORS["primary_hover"],
+            unselected_color=COLORS["surface_alt"],
+            unselected_hover_color=COLORS["button_secondary_hover"],
+            text_color=COLORS["text"],
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self._change_appearance_mode,
+        )
+        self.theme_selector.grid(row=1, column=2, sticky="e")
+        self.theme_selector.set("Claro" if self.appearance_mode == "light" else "Escuro")
 
         self.tabs = ctk.CTkTabview(
             self,
-            fg_color="#0b1220",
-            segmented_button_fg_color="#142237",
-            segmented_button_selected_color="#2878e5",
-            segmented_button_selected_hover_color="#1f65c4",
-            segmented_button_unselected_color="#142237",
-            segmented_button_unselected_hover_color="#20344e",
-            text_color="#eaf0f8",
+            fg_color=COLORS["window"],
+            segmented_button_fg_color=COLORS["surface_alt"],
+            segmented_button_selected_color=COLORS["primary"],
+            segmented_button_selected_hover_color=COLORS["primary_hover"],
+            segmented_button_unselected_color=COLORS["surface_alt"],
+            segmented_button_unselected_hover_color=COLORS["button_secondary_hover"],
+            text_color=COLORS["text"],
         )
         self.tabs.grid(row=1, column=0, sticky="nsew", padx=24, pady=(0, 18))
         self.tabs.add("Downloads")
         self.tabs.add("Atualizações")
+        self.tabs.add("Sobre")
         self.downloads_tab = self.tabs.tab("Downloads")
         self.updates_tab = self.tabs.tab("Atualizações")
+        self.about_tab = self.tabs.tab("Sobre")
         self._build_downloads_tab()
         self._build_updates_tab()
+        self._build_about_tab()
 
     def _build_downloads_tab(self) -> None:
         tab = self.downloads_tab
@@ -279,21 +374,21 @@ class BigownloaderApp(ctk.CTk):
         tab.grid_rowconfigure(2, weight=1)
 
         url_card = ctk.CTkFrame(
-            tab, fg_color="#111c2d", corner_radius=16,
-            border_width=1, border_color="#1e2d42",
+            tab, fg_color=COLORS["surface"], corner_radius=16,
+            border_width=1, border_color=COLORS["border"],
         )
         url_card.grid(row=0, column=0, sticky="ew", padx=8, pady=(10, 12))
         url_card.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
             url_card, text="ADICIONAR LINKS À LISTA",
-            font=ctk.CTkFont(size=11, weight="bold"), text_color="#8ea2bd",
+            font=ctk.CTkFont(size=11, weight="bold"), text_color=COLORS["muted"],
         ).grid(row=0, column=0, sticky="w", padx=16, pady=(13, 5))
 
         self.url_textbox = ctk.CTkTextbox(
             url_card, height=112, corner_radius=9, border_width=1,
-            border_color="#2a3b54", fg_color="#0b1422",
-            text_color="#eaf0f8", font=ctk.CTkFont(size=12), wrap="word",
+            border_color=COLORS["input_border"], fg_color=COLORS["field"],
+            text_color=COLORS["text"], font=ctk.CTkFont(size=12), wrap="word",
         )
         self.url_textbox.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 8))
         self.url_textbox.insert(
@@ -309,25 +404,25 @@ class BigownloaderApp(ctk.CTk):
 
         self.import_button = ctk.CTkButton(
             url_actions, text="Importar .TXT", width=130, height=36,
-            corner_radius=9, fg_color="#243750", hover_color="#304966",
+            corner_radius=9, fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
             command=self.import_txt_list,
         )
         self.import_button.grid(row=0, column=0, padx=(0, 8))
         self.clear_list_button = ctk.CTkButton(
             url_actions, text="Limpar campo", width=120, height=36,
-            corner_radius=9, fg_color="#243750", hover_color="#304966",
+            corner_radius=9, fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
             command=self.clear_url_list,
         )
         self.clear_list_button.grid(row=0, column=1, padx=(0, 12))
         self.url_count_label = ctk.CTkLabel(
             url_actions, text="0 links identificados",
-            font=ctk.CTkFont(size=11), text_color="#8192a9",
+            font=ctk.CTkFont(size=11), text_color=COLORS["muted"],
         )
         self.url_count_label.grid(row=0, column=2, sticky="w")
         self.add_button = ctk.CTkButton(
             url_actions, text="Adicionar à Lista", height=36, width=175,
             corner_radius=9, font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color="#2878e5", hover_color="#1f65c4",
+            fg_color=COLORS["primary"], hover_color=COLORS["primary_hover"],
             command=self.add_to_queue,
         )
         self.add_button.grid(row=0, column=4, sticky="e")
@@ -337,51 +432,51 @@ class BigownloaderApp(ctk.CTk):
         options.grid_columnconfigure(1, weight=1)
 
         format_card = ctk.CTkFrame(
-            options, fg_color="#111c2d", corner_radius=14,
-            border_width=1, border_color="#1e2d42",
+            options, fg_color=COLORS["surface"], corner_radius=14,
+            border_width=1, border_color=COLORS["border"],
         )
         format_card.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
         ctk.CTkLabel(
             format_card, text="FORMATO",
-            font=ctk.CTkFont(size=10, weight="bold"), text_color="#8ea2bd",
+            font=ctk.CTkFont(size=10, weight="bold"), text_color=COLORS["muted"],
         ).pack(anchor="w", padx=15, pady=(12, 6))
         self.format_selector = ctk.CTkSegmentedButton(
             format_card, values=["MP3", "MP4"], height=35,
-            selected_color="#2878e5", selected_hover_color="#1f65c4",
-            unselected_color="#1b2a40", unselected_hover_color="#263a56",
-            text_color="#eaf0f8", font=ctk.CTkFont(size=12, weight="bold"),
+            selected_color=COLORS["primary"], selected_hover_color=COLORS["primary_hover"],
+            unselected_color=COLORS["surface_alt"], unselected_hover_color=COLORS["button_secondary_hover"],
+            text_color=COLORS["text"], font=ctk.CTkFont(size=12, weight="bold"),
         )
         self.format_selector.set("MP4")
         self.format_selector.pack(fill="x", padx=12, pady=(0, 12))
 
         folder_card = ctk.CTkFrame(
-            options, fg_color="#111c2d", corner_radius=14,
-            border_width=1, border_color="#1e2d42",
+            options, fg_color=COLORS["surface"], corner_radius=14,
+            border_width=1, border_color=COLORS["border"],
         )
         folder_card.grid(row=0, column=1, sticky="nsew")
         folder_card.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             folder_card, text="PASTA DE DESTINO",
-            font=ctk.CTkFont(size=10, weight="bold"), text_color="#8ea2bd",
+            font=ctk.CTkFont(size=10, weight="bold"), text_color=COLORS["muted"],
         ).grid(row=0, column=0, sticky="w", padx=15, pady=(10, 2))
         folder_row = ctk.CTkFrame(folder_card, fg_color="transparent")
         folder_row.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
         folder_row.grid_columnconfigure(0, weight=1)
         self.folder_label = ctk.CTkLabel(
             folder_row, text=str(self.download_dir), anchor="w",
-            font=ctk.CTkFont(size=12), text_color="#d5deeb",
+            font=ctk.CTkFont(size=12), text_color=COLORS["text"],
         )
         self.folder_label.grid(row=0, column=0, sticky="ew", padx=(3, 10))
         self.folder_button = ctk.CTkButton(
             folder_row, text="Escolher pasta", width=138, height=34,
-            corner_radius=9, fg_color="#243750", hover_color="#304966",
+            corner_radius=9, fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
             command=self.choose_folder,
         )
         self.folder_button.grid(row=0, column=1, sticky="e")
 
         list_card = ctk.CTkFrame(
-            tab, fg_color="#111c2d", corner_radius=16,
-            border_width=1, border_color="#1e2d42",
+            tab, fg_color=COLORS["surface"], corner_radius=16,
+            border_width=1, border_color=COLORS["border"],
         )
         list_card.grid(row=2, column=0, sticky="nsew", padx=8, pady=(0, 12))
         list_card.grid_columnconfigure(0, weight=1)
@@ -391,25 +486,25 @@ class BigownloaderApp(ctk.CTk):
         list_header.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             list_header, text="FILA DE DOWNLOADS",
-            font=ctk.CTkFont(size=11, weight="bold"), text_color="#8ea2bd",
+            font=ctk.CTkFont(size=11, weight="bold"), text_color=COLORS["muted"],
         ).grid(row=0, column=0, sticky="w")
         self.list_hint = ctk.CTkLabel(
             list_header,
             text="Aguardando: 0   •   Baixando: 0   •   Concluídos: 0   •   Erros: 0",
-            font=ctk.CTkFont(size=10), text_color="#71839b",
+            font=ctk.CTkFont(size=10), text_color=COLORS["muted"],
         )
         self.list_hint.grid(row=0, column=1, sticky="e")
         self.scroll_frame = ctk.CTkScrollableFrame(
-            list_card, fg_color="#0d1726", corner_radius=11,
-            scrollbar_button_color="#2a3d57",
-            scrollbar_button_hover_color="#3b5678",
+            list_card, fg_color=COLORS["card_inset"], corner_radius=11,
+            scrollbar_button_color=COLORS["scrollbar"],
+            scrollbar_button_hover_color=COLORS["scrollbar_hover"],
         )
         self.scroll_frame.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 14))
         self.scroll_frame.grid_columnconfigure(0, weight=1)
         self.empty_label = ctk.CTkLabel(
             self.scroll_frame,
             text="Sua lista está vazia. Cole vários links ou importe um arquivo .txt.",
-            font=ctk.CTkFont(size=13), text_color="#73849b",
+            font=ctk.CTkFont(size=13), text_color=COLORS["muted"],
         )
         self.empty_label.grid(row=0, column=0, padx=20, pady=46)
 
@@ -418,12 +513,12 @@ class BigownloaderApp(ctk.CTk):
         footer.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             footer, text=APP_CREDIT, font=ctk.CTkFont(size=11),
-            text_color="#73849b",
+            text_color=COLORS["muted"],
         ).grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(
             footer,
             text="Use apenas mídias próprias ou cujo download esteja autorizado.",
-            font=ctk.CTkFont(size=10), text_color="#64758c",
+            font=ctk.CTkFont(size=10), text_color=COLORS["subtle"],
         ).grid(row=0, column=1, sticky="e")
 
     def _build_updates_tab(self) -> None:
@@ -432,63 +527,63 @@ class BigownloaderApp(ctk.CTk):
         tab.grid_rowconfigure(2, weight=1)
 
         intro = ctk.CTkFrame(
-            tab, fg_color="#111c2d", corner_radius=16,
-            border_width=1, border_color="#1e2d42",
+            tab, fg_color=COLORS["surface"], corner_radius=16,
+            border_width=1, border_color=COLORS["border"],
         )
         intro.grid(row=0, column=0, sticky="ew", padx=8, pady=(10, 12))
         intro.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
             intro, text="ATUALIZAÇÕES DO BIGOWNLOADER",
-            font=ctk.CTkFont(size=12, weight="bold"), text_color="#eaf0f8",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color=COLORS["text"],
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(17, 5))
         ctk.CTkLabel(
             intro,
             text="O aplicativo consulta a publicação mais recente no GitHub Releases.",
-            font=ctk.CTkFont(size=12), text_color="#91a0b5",
+            font=ctk.CTkFont(size=12), text_color=COLORS["muted"],
         ).grid(row=1, column=0, sticky="w", padx=18, pady=(0, 14))
 
         version_card = ctk.CTkFrame(
-            tab, fg_color="#111c2d", corner_radius=16,
-            border_width=1, border_color="#1e2d42",
+            tab, fg_color=COLORS["surface"], corner_radius=16,
+            border_width=1, border_color=COLORS["border"],
         )
         version_card.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 12))
         version_card.grid_columnconfigure(1, weight=1)
         ctk.CTkLabel(
             version_card, text="VERSÃO INSTALADA",
-            font=ctk.CTkFont(size=10, weight="bold"), text_color="#8ea2bd",
+            font=ctk.CTkFont(size=10, weight="bold"), text_color=COLORS["muted"],
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(15, 3))
         ctk.CTkLabel(
             version_card, text=f"v{APP_VERSION}",
-            font=ctk.CTkFont(size=20, weight="bold"), text_color="#eaf0f8",
+            font=ctk.CTkFont(size=20, weight="bold"), text_color=COLORS["text"],
         ).grid(row=1, column=0, sticky="w", padx=18, pady=(0, 15))
         self.latest_version_label = ctk.CTkLabel(
             version_card, text="Versão disponível: ainda não verificada",
-            font=ctk.CTkFont(size=12, weight="bold"), text_color="#a9c7ff",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color=COLORS["accent_text"],
         )
         self.latest_version_label.grid(row=0, column=1, sticky="w", padx=18, pady=(15, 3))
         self.update_status_label = ctk.CTkLabel(
             version_card,
             text="Verificação automática ao iniciar ou manualmente pelo botão abaixo.",
-            font=ctk.CTkFont(size=11), text_color="#8192a9",
+            font=ctk.CTkFont(size=11), text_color=COLORS["muted"],
             justify="left", wraplength=620,
         )
         self.update_status_label.grid(row=1, column=1, sticky="w", padx=18, pady=(0, 15))
 
         notes_card = ctk.CTkFrame(
-            tab, fg_color="#111c2d", corner_radius=16,
-            border_width=1, border_color="#1e2d42",
+            tab, fg_color=COLORS["surface"], corner_radius=16,
+            border_width=1, border_color=COLORS["border"],
         )
         notes_card.grid(row=2, column=0, sticky="nsew", padx=8, pady=(0, 12))
         notes_card.grid_columnconfigure(0, weight=1)
         notes_card.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(
             notes_card, text="NOTAS DA VERSÃO",
-            font=ctk.CTkFont(size=11, weight="bold"), text_color="#8ea2bd",
+            font=ctk.CTkFont(size=11, weight="bold"), text_color=COLORS["muted"],
         ).grid(row=0, column=0, sticky="w", padx=18, pady=(15, 8))
         self.release_notes = ctk.CTkTextbox(
             notes_card, corner_radius=9, border_width=1,
-            border_color="#20334c", fg_color="#0d1726",
-            text_color="#d5deeb", font=ctk.CTkFont(size=12), wrap="word",
+            border_color=COLORS["border"], fg_color=COLORS["card_inset"],
+            text_color=COLORS["text"], font=ctk.CTkFont(size=12), wrap="word",
         )
         self.release_notes.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 14))
         self.release_notes.insert(
@@ -507,28 +602,88 @@ class BigownloaderApp(ctk.CTk):
         update_actions.grid_columnconfigure(0, weight=1)
         self.check_update_button = ctk.CTkButton(
             update_actions, text="Verificar atualizações", width=190, height=40,
-            corner_radius=10, fg_color="#243750", hover_color="#304966",
+            corner_radius=10, fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
             command=self.check_for_updates,
         )
         self.check_update_button.grid(row=0, column=0, sticky="w")
         self.install_update_button = ctk.CTkButton(
             update_actions, text="Baixar e instalar atualização",
             width=240, height=40, corner_radius=10,
-            fg_color="#2878e5", hover_color="#1f65c4",
+            fg_color=COLORS["primary"], hover_color=COLORS["primary_hover"],
             state="disabled", command=self.download_and_install_update,
         )
         self.install_update_button.grid(row=0, column=1, sticky="e")
         self.github_release_link = ctk.CTkButton(
             update_actions, text="Abrir GitHub Releases", width=170, height=40,
             corner_radius=10, fg_color="transparent", border_width=1,
-            border_color="#304966", hover_color="#17263a",
+            border_color=COLORS["button_secondary_hover"], hover_color=COLORS["outline_hover"],
             command=lambda: webbrowser.open(GITHUB_RELEASES_PAGE),
         )
         self.github_release_link.grid(row=0, column=2, sticky="e", padx=(10, 0))
         ctk.CTkLabel(
             tab, text=APP_CREDIT, font=ctk.CTkFont(size=11),
-            text_color="#73849b",
+            text_color=COLORS["muted"],
         ).grid(row=4, column=0, sticky="w", padx=8, pady=(9, 3))
+
+    def _build_about_tab(self) -> None:
+        tab = self.about_tab
+        tab.grid_columnconfigure(0, weight=1)
+
+        intro = ctk.CTkFrame(
+            tab, fg_color=COLORS["surface"], corner_radius=16,
+            border_width=1, border_color=COLORS["border"],
+        )
+        intro.grid(row=0, column=0, sticky="ew", padx=8, pady=(10, 12))
+        ctk.CTkLabel(
+            intro,
+            text="SOBRE O BIGOWNLOADER",
+            font=ctk.CTkFont(size=12, weight="bold"),
+            text_color=COLORS["muted"],
+        ).pack(anchor="w", padx=20, pady=(18, 6))
+        ctk.CTkLabel(
+            intro,
+            text="Uma ferramenta criada para tornar os downloads mais simples.",
+            font=ctk.CTkFont(size=20, weight="bold"),
+            text_color=COLORS["text"],
+            anchor="w",
+            justify="left",
+            wraplength=760,
+        ).pack(anchor="w", padx=20, pady=(0, 18))
+
+        story = ctk.CTkFrame(
+            tab, fg_color=COLORS["surface"], corner_radius=16,
+            border_width=1, border_color=COLORS["border"],
+        )
+        story.grid(row=1, column=0, sticky="new", padx=8, pady=(0, 12))
+        story.grid_columnconfigure(0, weight=1)
+
+        about_text = (
+            "Desenvolvi o Bigownloader porque sentia dificuldade em baixar vídeos "
+            "sem precisar passar por vários sites cheios de anúncios e clicar em "
+            "diferentes páginas. Queria uma forma mais simples, direta e organizada "
+            "de fazer isso — e foi assim que este programa nasceu.\n\n"
+            "Disponibilizo o Bigownloader gratuitamente, assim como o conhecimento "
+            "que recebi e que tornou possível desenvolver este aplicativo também foi "
+            "compartilhado comigo. Acredito que compartilhar conhecimento é uma forma "
+            "de ajudar outras pessoas a criar e aprender.\n\n"
+            "Espero que ele seja útil para você!"
+        )
+        ctk.CTkLabel(
+            story,
+            text=about_text,
+            font=ctk.CTkFont(size=14),
+            text_color=COLORS["text"],
+            justify="left",
+            anchor="w",
+            wraplength=820,
+        ).grid(row=0, column=0, sticky="ew", padx=22, pady=22)
+
+        ctk.CTkLabel(
+            tab,
+            text=f"{APP_CREDIT}  •  Versão {APP_VERSION}",
+            font=ctk.CTkFont(size=11),
+            text_color=COLORS["muted"],
+        ).grid(row=2, column=0, sticky="w", padx=10, pady=(4, 8))
 
     # ------------------------------------------------------------------
     # Entrada de URLs e downloads em lote
@@ -674,8 +829,8 @@ class BigownloaderApp(ctk.CTk):
             self.empty_label.destroy()
         row_number = len(self.job_widgets)
         card = ctk.CTkFrame(
-            self.scroll_frame, fg_color="#142237", corner_radius=10,
-            border_width=1, border_color="#20334c",
+            self.scroll_frame, fg_color=COLORS["surface_alt"], corner_radius=10,
+            border_width=1, border_color=COLORS["border"],
         )
         card.grid(row=row_number, column=0, sticky="ew", padx=4, pady=5)
         card.grid_columnconfigure(0, weight=1)
@@ -685,22 +840,22 @@ class BigownloaderApp(ctk.CTk):
 
         ctk.CTkLabel(
             top, text=shorten(job["url"], 105), anchor="w",
-            font=ctk.CTkFont(size=12, weight="bold"), text_color="#e4ebf5",
+            font=ctk.CTkFont(size=12, weight="bold"), text_color=COLORS["text"],
         ).grid(row=0, column=0, sticky="ew")
         ctk.CTkLabel(
             top, text=job["format"], width=48, height=25, corner_radius=7,
-            fg_color="#203d62", text_color="#b9d7ff",
+            fg_color=COLORS["format_badge"], text_color=COLORS["format_text"],
             font=ctk.CTkFont(size=10, weight="bold"),
         ).grid(row=0, column=1, padx=(8, 8))
         status_label = ctk.CTkLabel(
             top, text="Aguardando", width=96, anchor="e",
-            font=ctk.CTkFont(size=10, weight="bold"), text_color="#e6bd75",
+            font=ctk.CTkFont(size=10, weight="bold"), text_color=COLORS["warning"],
         )
         status_label.grid(row=0, column=2, sticky="e", padx=(0, 8))
 
         pause_button = ctk.CTkButton(
             top, text="Pausar", width=82, height=28, corner_radius=7,
-            fg_color="#294462", hover_color="#365a7d",
+            fg_color=COLORS["pause"], hover_color=COLORS["pause_hover"],
             font=ctk.CTkFont(size=10, weight="bold"),
             state="disabled",
             command=lambda job_id=job["id"]: self._toggle_pause_job(job_id),
@@ -708,21 +863,21 @@ class BigownloaderApp(ctk.CTk):
         pause_button.grid(row=0, column=3, padx=(0, 6))
         cancel_button = ctk.CTkButton(
             top, text="Cancelar", width=82, height=28, corner_radius=7,
-            fg_color="#713b46", hover_color="#944a59",
+            fg_color=COLORS["cancel"], hover_color=COLORS["cancel_hover"],
             font=ctk.CTkFont(size=10, weight="bold"),
             command=lambda job_id=job["id"]: self._cancel_job(job_id),
         )
         cancel_button.grid(row=0, column=4)
 
         progress = ctk.CTkProgressBar(
-            card, height=7, corner_radius=5, fg_color="#26364b",
-            progress_color="#3487ed",
+            card, height=7, corner_radius=5, fg_color=COLORS["progress_bg"],
+            progress_color=COLORS["primary"],
         )
         progress.grid(row=1, column=0, sticky="ew", padx=13, pady=(2, 5))
         progress.set(0)
         detail_label = ctk.CTkLabel(
             card, text=job["detail"], anchor="w",
-            font=ctk.CTkFont(size=10), text_color="#8192a9",
+            font=ctk.CTkFont(size=10), text_color=COLORS["muted"],
         )
         detail_label.grid(row=2, column=0, sticky="ew", padx=13, pady=(0, 9))
         self.job_widgets[job["id"]] = {
@@ -1045,7 +1200,7 @@ class BigownloaderApp(ctk.CTk):
         self._update_check_running = True
         self.check_update_button.configure(state="disabled", text="Verificando...")
         self.update_status_label.configure(
-            text="Consultando a versão mais recente no GitHub...", text_color="#a9c7ff"
+            text="Consultando a versão mais recente no GitHub...", text_color=COLORS["accent_text"]
         )
         self.latest_version_label.configure(text="Versão disponível: verificando...")
         threading.Thread(
@@ -1126,7 +1281,7 @@ class BigownloaderApp(ctk.CTk):
 
         if not event["is_newer"]:
             self.update_status_label.configure(
-                text="Seu Bigownloader está atualizado.", text_color="#73d6a0"
+                text="Seu Bigownloader está atualizado.", text_color=COLORS["success"]
             )
             self.install_update_button.configure(state="disabled")
             return
@@ -1137,7 +1292,7 @@ class BigownloaderApp(ctk.CTk):
                     "Há uma versão nova, mas a Release não contém Bigownloader.exe. "
                     "Publique o executável como ativo da Release."
                 ),
-                text_color="#e6bd75",
+                text_color=COLORS["warning"],
             )
             self.install_update_button.configure(state="disabled")
             return
@@ -1149,7 +1304,7 @@ class BigownloaderApp(ctk.CTk):
                     "A versão nova foi encontrada, mas o GitHub não informou o SHA-256 do executável. "
                     "Por segurança, a instalação automática ficará desativada para este arquivo."
                 ),
-                text_color="#e6bd75",
+                text_color=COLORS["warning"],
             )
             self.install_update_button.configure(state="disabled")
             return
@@ -1160,7 +1315,7 @@ class BigownloaderApp(ctk.CTk):
                     "Nova versão disponível. A instalação automática funciona na versão .exe do Windows; "
                     "esta execução pelo código-fonte pode abrir a página da Release."
                 ),
-                text_color="#a9c7ff",
+                text_color=COLORS["accent_text"],
             )
             self.install_update_button.configure(
                 state="normal", text="Abrir versão no GitHub"
@@ -1169,7 +1324,7 @@ class BigownloaderApp(ctk.CTk):
 
         self.update_status_label.configure(
             text="Nova versão verificada. O executável será validado por SHA-256 antes da instalação.",
-            text_color="#73d6a0",
+            text_color=COLORS["success"],
         )
         self.install_update_button.configure(
             state="normal", text="Baixar e instalar atualização"
@@ -1179,7 +1334,7 @@ class BigownloaderApp(ctk.CTk):
         self._update_check_running = False
         self.check_update_button.configure(state="normal", text="Verificar atualizações")
         self.latest_version_label.configure(text="Versão disponível: não encontrada")
-        self.update_status_label.configure(text=event["message"], text_color="#e6bd75")
+        self.update_status_label.configure(text=event["message"], text_color=COLORS["warning"])
         self.install_update_button.configure(state="disabled")
 
     def download_and_install_update(self) -> None:
@@ -1216,7 +1371,7 @@ class BigownloaderApp(ctk.CTk):
         self._update_download_running = True
         self.install_update_button.configure(state="disabled", text="Baixando atualização...")
         self.update_status_label.configure(
-            text="Baixando o executável e verificando a integridade...", text_color="#a9c7ff"
+            text="Baixando o executável e verificando a integridade...", text_color=COLORS["accent_text"]
         )
         threading.Thread(
             target=self._update_download_worker,
@@ -1345,7 +1500,7 @@ try {{
                             f"Download da versão {event['version']} concluído e SHA-256 validado. "
                             "O aplicativo será reiniciado para concluir a instalação."
                         ),
-                        text_color="#73d6a0",
+                        text_color=COLORS["success"],
                     )
                     self._launch_update_installer(Path(event["path"]))
                 elif event_type == "update_download_error":
@@ -1353,7 +1508,7 @@ try {{
                     self.install_update_button.configure(state="normal", text="Tentar novamente")
                     self.update_status_label.configure(
                         text=f"Falha ao baixar/verificar atualização: {event['message']}",
-                        text_color="#ff8585",
+                        text_color=COLORS["danger"],
                     )
         except queue.Empty:
             pass
@@ -1374,16 +1529,16 @@ try {{
             job["progress"] = event["progress"]
             widgets["progress"].set(event["progress"])
         status_colors = {
-            "Aguardando": "#e6bd75",
-            "Baixando...": "#7db7ff",
-            "Concluído": "#73d6a0",
-            "Erro": "#ff8585",
-            "Pausado": "#e6bd75",
-            "Cancelado": "#aab4c2",
+            "Aguardando": COLORS["warning"],
+            "Baixando...": COLORS["info"],
+            "Concluído": COLORS["success"],
+            "Erro": COLORS["danger"],
+            "Pausado": COLORS["warning"],
+            "Cancelado": COLORS["neutral"],
         }
         widgets["status"].configure(
             text=event["status"],
-            text_color=status_colors.get(event["status"], "#d5deeb"),
+            text_color=status_colors.get(event["status"], COLORS["text"]),
         )
         widgets["detail"].configure(text=event["detail"])
         self._sync_job_controls(job_id)
