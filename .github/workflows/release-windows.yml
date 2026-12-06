@@ -172,8 +172,10 @@ jobs:
             - Temas Claro Clean e Escuro Clean.
             - Histórico de versões na aba Atualizações com notas expansíveis por versão.
             - Consulta real do histórico do GitHub, executável e SHA-256 validada no teste do Windows.
-            - Downloads MP4/MP3 independentes das configurações externas do yt-dlp.
-            - Gravação de thumbnails desativada e validação da extensão final do arquivo.
+            - Links com playlist/mix baixam somente o vídeo selecionado; playlist expansion está desativada.
+            - MP3 baixa apenas a faixa de áudio do vídeo escolhido e converte para MP3.
+            - Capas, thumbnails, metadados e arquivos auxiliares não são gravados.
+            - O app valida a existência do arquivo final MP4/MP3 antes de concluir a fila.
             - Fila com Ctrl+clique, ações em lote e Abrir local por arquivo.
             - Ícone B com seta de download na janela e na interface.
             - Aba Sobre com a mensagem do desenvolvedor.
