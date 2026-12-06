@@ -1014,8 +1014,6 @@ class BigownloaderApp(ctk.CTk):
         self._render_release_history()
 
     def _build_settings_page(self) -> None:
-
-    def _build_settings_page(self) -> None:
         page = self.settings_page
         page.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
