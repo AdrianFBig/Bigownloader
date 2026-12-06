@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal EnableExtensions
 cd /d "%~dp0"
 
 echo ==========================================
@@ -21,25 +21,9 @@ if not exist "assets\bigownloader.ico.b64" (
     exit /b 1
 )
 
-if not exist "bin\yt-dlp.exe" (
-    echo ERRO: bin\yt-dlp.exe nao foi encontrado.
-    pause
-    exit /b 1
-)
+if not exist "bin" mkdir "bin"
 
-if not exist "bin\ffmpeg.exe" (
-    echo ERRO: bin\ffmpeg.exe nao foi encontrado.
-    pause
-    exit /b 1
-)
-
-if not exist "bin\ffprobe.exe" (
-    echo ERRO: bin\ffprobe.exe nao foi encontrado.
-    pause
-    exit /b 1
-)
-
-echo [1/3] Preparando o icone...
+echo [1/5] Preparando o icone...
 py -c "import base64; from pathlib import Path; p=Path(r'assets\bigownloader.ico.b64'); Path(r'assets\bigownloader.ico').write_bytes(base64.b64decode(p.read_text(encoding='ascii'), validate=True))"
 if errorlevel 1 (
     echo ERRO: nao foi possivel reconstruir o icone.
@@ -48,8 +32,32 @@ if errorlevel 1 (
 )
 
 echo.
-echo [2/3] Instalando/atualizando dependencias...
-py -m pip install --upgrade customtkinter pillow psutil pyinstaller
+echo [2/5] Obtendo yt-dlp...
+if not exist "bin\yt-dlp.exe" (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; Invoke-WebRequest -Uri 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' -OutFile 'bin\yt-dlp.exe'"
+    if errorlevel 1 (
+        echo ERRO: nao foi possivel baixar yt-dlp.exe.
+        pause
+        exit /b 1
+    )
+)
+
+echo.
+echo [3/5] Obtendo FFmpeg...
+if not exist "bin\ffmpeg.exe" set "NEED_FFMPEG=1"
+if not exist "bin\ffprobe.exe" set "NEED_FFMPEG=1"
+if defined NEED_FFMPEG (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $archive=Join-Path $env:TEMP 'Bigownloader_ffmpeg_essentials.zip'; $extract=Join-Path $env:TEMP 'Bigownloader_ffmpeg_essentials'; if(Test-Path $extract){Remove-Item -LiteralPath $extract -Recurse -Force}; Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $archive; Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force; $ff=Get-ChildItem -Path $extract -Filter ffmpeg.exe -Recurse | Select-Object -First 1; $probe=Get-ChildItem -Path $extract -Filter ffprobe.exe -Recurse | Select-Object -First 1; if($null -eq $ff -or $null -eq $probe){throw 'FFmpeg ou FFprobe nao foi encontrado no pacote baixado.'}; Copy-Item -LiteralPath $ff.FullName -Destination 'bin\ffmpeg.exe' -Force; Copy-Item -LiteralPath $probe.FullName -Destination 'bin\ffprobe.exe' -Force; Remove-Item -LiteralPath $archive -Force; Remove-Item -LiteralPath $extract -Recurse -Force"
+    if errorlevel 1 (
+        echo ERRO: nao foi possivel baixar ou preparar FFmpeg.
+        pause
+        exit /b 1
+    )
+)
+
+echo.
+echo [4/5] Instalando/atualizando dependencias...
+py -m pip install --upgrade -r requirements.txt
 if errorlevel 1 (
     echo ERRO: falha ao instalar dependencias.
     pause
@@ -57,8 +65,8 @@ if errorlevel 1 (
 )
 
 echo.
-echo [3/3] Compilando Bigownloader.exe...
-py -m PyInstaller --noconfirm --clean --onefile --noconsole --name Bigownloader --icon "assets\bigownloader.ico" --add-data "assets\bigownloader.ico.b64;assets" --add-binary "bin\yt-dlp.exe;bin" --add-binary "bin\ffmpeg.exe;bin" --add-binary "bin\ffprobe.exe;bin" bigownloader.py
+echo [5/5] Compilando Bigownloader.exe...
+py -m PyInstaller --noconfirm --clean --onefile --noconsole --name Bigownloader --collect-all customtkinter --icon "assets\bigownloader.ico" --add-data "assets\bigownloader.ico.b64;assets" --add-binary "bin\yt-dlp.exe;bin" --add-binary "bin\ffmpeg.exe;bin" --add-binary "bin\ffprobe.exe;bin" bigownloader.py
 if errorlevel 1 (
     echo ERRO: a compilacao falhou.
     pause
@@ -69,6 +77,7 @@ echo.
 echo ==========================================
 echo BUILD CONCLUIDO!
 echo Executavel: dist\Bigownloader.exe
+echo O novo icone sera exibido no executavel e no cabecalho do app.
 echo Ao abrir o programa, ele cria o atalho na Area de Trabalho.
 echo ==========================================
 pause
