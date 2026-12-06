@@ -2,13 +2,13 @@
 
 Aplicativo desktop para Windows, desenvolvido por Adrian Big, para gerenciar downloads de mídias próprias ou cujo download esteja autorizado.
 
-## Versão 1.3.1
+## Versão 1.3.2
 
 - Os arquivos de saída agora usam somente o título: `Nome do vídeo.mp3` ou `Nome do vídeo.mp4`.
 
 ## Recursos
 
-- Interface desktop com CustomTkinter em tema escuro e identidade visual Bigownloader.
+- Interface desktop com temas Claro Clean e Escuro Clean, alternáveis pelo cabeçalho e com preferência salva.
 - Ícone personalizado no cabeçalho, janela e executável.
 - Criação automática de atalho Bigownloader na Área de Trabalho do Windows.
 - Campo multilinha: cole uma URL por linha.
@@ -22,6 +22,7 @@ Aplicativo desktop para Windows, desenvolvido por Adrian Big, para gerenciar dow
 - Arquivos salvos somente com o título do vídeo, sem acrescentar o ID.
 - Escolha da pasta de destino.
 - Aba **Atualizações**, que consulta GitHub Releases, apresenta notas de versão e oferece atualização do executável quando há um ativo válido.
+- Aba **Sobre**, com a história da criação do programa e a mensagem de disponibilização gratuita.
 
 ## Preparar ambiente de desenvolvimento
 
@@ -76,13 +77,13 @@ Para publicar uma atualização:
 
 1. Atualize `APP_VERSION` em `bigownloader.py`.
 2. Compile um novo `Bigownloader.exe` com o comando acima.
-3. Crie uma GitHub Release com uma tag de versão, por exemplo `v1.2.0`.
+3. Crie uma GitHub Release com uma tag de versão, por exemplo `v1.3.2`.
 4. Anexe à Release o executável com o nome exato `Bigownloader.exe`.
 5. Publique a Release como estável (não rascunho nem pré-lançamento).
 
 O atualizador exige o digest SHA-256 exposto pelo GitHub Releases para validar o arquivo antes de substituir o executável. A substituição é feita por um processo auxiliar depois que o aplicativo fecha.
 
-**Importante sobre visibilidade:** o repositório atualmente está privado. A consulta anônima de Releases retorna 404 para usuários sem permissão; portanto, para que todos os usuários recebam atualização pelo aplicativo sem autenticação, publique os binários de distribuição em um repositório público de releases ou use um serviço/feed público. Não coloque token pessoal do GitHub dentro do aplicativo.
+**Importante sobre visibilidade:** o repositório está público, permitindo que o aplicativo consulte GitHub Releases sem autenticação. Não coloque token pessoal do GitHub dentro do aplicativo.
 
 ## Formato da lista
 
