@@ -1040,12 +1040,14 @@ class BigownloaderApp(ctk.CTk):
                     continue
                 if job["status"] == "Concluído":
                     file_value = job.get("file_path")
-                    if file_value:
-                        try:
-                            Path(file_value).unlink(missing_ok=True)
-                        except OSError as exc:
-                            errors.append(f"{Path(file_value).name}: {exc}")
-                            continue
+                    if not file_value:
+                        errors.append(f"Não foi possível identificar o arquivo baixado para {shorten(job['url'], 55)}; item mantido.")
+                        continue
+                    try:
+                        Path(file_value).unlink(missing_ok=True)
+                    except OSError as exc:
+                        errors.append(f"{Path(file_value).name}: {exc}")
+                        continue
                 else:
                     self._cancel_job(jid)
                 widgets = self.job_widgets.pop(jid, None)
