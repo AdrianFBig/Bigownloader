@@ -168,7 +168,9 @@ jobs:
 
             Baixe **Bigownloader.exe** e abra com dois cliques. O executável portátil inclui o aplicativo e os componentes yt-dlp, FFmpeg e FFprobe.
 
+            - Interface Minimalista com menu lateral, página inicial e barra superior.
             - Temas Claro Clean e Escuro Clean.
+            - Fila com Ctrl+clique, ações em lote e Abrir local por arquivo.
             - Ícone B com seta de download na janela e na interface.
             - Aba Sobre com a mensagem do desenvolvedor.
             - SHA-256 publicado junto ao executável.
