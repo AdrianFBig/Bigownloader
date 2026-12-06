@@ -1,0 +1,137 @@
+name: Build and publish Bigownloader for Windows
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: bigownloader-windows-release
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read app version
+        shell: pwsh
+        run: |
+          $match = Select-String -Path "bigownloader.py" -Pattern '^APP_VERSION = "([^"]+)"'
+          if (-not $match) { throw "APP_VERSION não foi encontrado em bigownloader.py." }
+          $version = $match.Matches[0].Groups[1].Value
+          "APP_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Building Bigownloader $version"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Download yt-dlp and FFmpeg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "bin" | Out-Null
+          Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "bin/yt-dlp.exe"
+
+          $archive = Join-Path $env:RUNNER_TEMP "ffmpeg-release-essentials.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "bigownloader-ffmpeg"
+          Invoke-WebRequest -UseBasicParsing -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $archive
+          Expand-Archive -LiteralPath $archive -DestinationPath $extract -Force
+
+          $ffmpeg = Get-ChildItem -Path $extract -Filter "ffmpeg.exe" -Recurse | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Path $extract -Filter "ffprobe.exe" -Recurse | Select-Object -First 1
+          if ($null -eq $ffmpeg -or $null -eq $ffprobe) {
+            throw "O pacote FFmpeg baixado não contém ffmpeg.exe e ffprobe.exe."
+          }
+
+          Copy-Item -LiteralPath $ffmpeg.FullName -Destination "bin/ffmpeg.exe" -Force
+          Copy-Item -LiteralPath $ffprobe.FullName -Destination "bin/ffprobe.exe" -Force
+          Remove-Item -LiteralPath $archive -Force
+          Remove-Item -LiteralPath $extract -Recurse -Force
+
+          if (!(Test-Path "bin/yt-dlp.exe") -or !(Test-Path "bin/ffmpeg.exe") -or !(Test-Path "bin/ffprobe.exe")) {
+            throw "Um ou mais componentes necessários não foram preparados."
+          }
+
+          & "bin/yt-dlp.exe" --version
+          & "bin/ffmpeg.exe" -version | Select-Object -First 1
+          & "bin/ffprobe.exe" -version | Select-Object -First 1
+
+      - name: Prepare application icon
+        shell: pwsh
+        run: |
+          $encoded = (Get-Content -Raw -Path "assets/bigownloader.ico.b64").Trim()
+          $bytes = [Convert]::FromBase64String($encoded)
+          [System.IO.File]::WriteAllBytes("assets/bigownloader.ico", $bytes)
+          if (!(Test-Path "assets/bigownloader.ico")) {
+            throw "Não foi possível reconstruir o ícone do Bigownloader."
+          }
+
+      - name: Validate and build standalone executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m py_compile bigownloader.py
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole --name Bigownloader --collect-all customtkinter --icon "assets/bigownloader.ico" --add-data "assets/bigownloader.ico.b64;assets" --add-binary "bin/yt-dlp.exe;bin" --add-binary "bin/ffmpeg.exe;bin" --add-binary "bin/ffprobe.exe;bin" bigownloader.py
+
+          $exe = "dist/Bigownloader.exe"
+          if (!(Test-Path $exe)) {
+            throw "O PyInstaller terminou sem criar dist/Bigownloader.exe."
+          }
+          $file = Get-Item $exe
+          if ($file.Length -lt 20000000) {
+            throw "O executável ficou menor que o esperado; verifique se os componentes foram incluídos."
+          }
+          $hash = (Get-FileHash -Path $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Bigownloader.exe" | Set-Content -Path "dist/Bigownloader.exe.sha256" -Encoding ascii
+          Write-Host "Executable size: $($file.Length) bytes"
+          Write-Host "SHA-256: $hash"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bigownloader-Windows-${{ env.APP_VERSION }}
+          path: |
+            dist/Bigownloader.exe
+            dist/Bigownloader.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION }}
+          name: Bigownloader v${{ env.APP_VERSION }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            Bigownloader v${{ env.APP_VERSION }} para Windows.
+
+            Baixe **Bigownloader.exe** e abra com dois cliques. O executável portátil inclui o aplicativo e os componentes yt-dlp, FFmpeg e FFprobe.
+
+            - Temas Claro Clean e Escuro Clean.
+            - Ícone B com seta de download na janela e na interface.
+            - Aba Sobre com a mensagem do desenvolvedor.
+            - SHA-256 publicado junto ao executável.
+          files: |
+            dist/Bigownloader.exe
+            dist/Bigownloader.exe.sha256
+          draft: false
+          prerelease: false
+          make_latest: true
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          token: ${{ secrets.GITHUB_TOKEN }}
