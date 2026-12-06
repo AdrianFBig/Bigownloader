@@ -26,7 +26,7 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.3.5"
+APP_VERSION = "1.3.6"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -205,8 +205,8 @@ class BigownloaderApp(ctk.CTk):
         self.appearance_mode = self._load_appearance_mode()
         ctk.set_appearance_mode(self.appearance_mode)
         self.title(APP_NAME)
-        self.geometry("1120x800")
-        self.minsize(900, 680)
+        self.geometry("1280x860")
+        self.minsize(1040, 720)
         self.configure(fg_color=COLORS["window"])
 
         self.download_dir = default_download_folder()
@@ -279,7 +279,7 @@ class BigownloaderApp(ctk.CTk):
             pass
 
     def _change_appearance_mode(self, selected: str) -> None:
-        self.appearance_mode = "light" if selected == "Claro" else "dark"
+        self.appearance_mode = "light" if "Claro" in selected else "dark"
         ctk.set_appearance_mode(self.appearance_mode)
         self._save_appearance_mode()
 
@@ -290,21 +290,25 @@ class BigownloaderApp(ctk.CTk):
             self.update_idletasks()
             checks = {
                 "window_created": bool(self.winfo_exists()),
-                "downloads_tab_created": bool(self.downloads_tab.winfo_exists()),
-                "updates_tab_created": bool(self.updates_tab.winfo_exists()),
-                "about_tab_created": bool(self.about_tab.winfo_exists()),
+                "downloads_page_created": bool(self.downloads_tab.winfo_exists()),
+                "updates_page_created": bool(self.updates_tab.winfo_exists()),
+                "settings_page_created": bool(self.settings_page.winfo_exists()),
+                "about_page_created": bool(self.about_tab.winfo_exists()),
+                "sidebar_created": bool(self.nav_buttons["home"].winfo_exists()),
+                "home_download_button_created": bool(self.add_button.winfo_exists()),
+                "queue_card_created": bool(self.scroll_frame.winfo_exists()),
                 "logo_loaded": self.app_logo_image is not None,
                 "icon_file_found": self.icon_path is not None and self.icon_path.is_file(),
                 "theme_selector_created": self.theme_selector.winfo_exists() == 1,
             }
 
-            self.theme_selector.set("Claro")
-            self._change_appearance_mode(self.theme_selector.get())
+            self.theme_selector.set("☀  Claro")
+            self._change_appearance_mode("Claro")
             self.update_idletasks()
             checks["light_theme_applies"] = self.appearance_mode == "light"
 
-            self.theme_selector.set("Escuro")
-            self._change_appearance_mode(self.theme_selector.get())
+            self.theme_selector.set("☾  Escuro")
+            self._change_appearance_mode("Escuro")
             self.update_idletasks()
             checks["dark_theme_applies"] = self.appearance_mode == "dark"
 
@@ -330,179 +334,288 @@ class BigownloaderApp(ctk.CTk):
     # Interface
     # ------------------------------------------------------------------
     def _build_interface(self) -> None:
+        """Layout principal seguindo a referência Minimalista."""
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
-        header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=30, pady=(22, 12))
+        header = ctk.CTkFrame(
+            self, fg_color=COLORS["surface"], corner_radius=0,
+            border_width=1, border_color=COLORS["border"],
+        )
+        header.grid(row=0, column=0, sticky="ew")
         header.grid_columnconfigure(1, weight=1)
 
         if self.icon_path:
             try:
                 logo = Image.open(self.icon_path).convert("RGBA")
-                # O arquivo tem o símbolo branco; no tema claro, usamos o mesmo
-                # alfa com azul para manter contraste sobre o cabeçalho branco.
                 light_logo = Image.new("RGBA", logo.size, "#2878E5")
                 light_logo.putalpha(logo.getchannel("A"))
                 self.app_logo_image = ctk.CTkImage(
-                    light_image=light_logo, dark_image=logo, size=(58, 58)
+                    light_image=light_logo, dark_image=logo, size=(48, 48)
                 )
-                ctk.CTkLabel(
-                    header, text="", image=self.app_logo_image
-                ).grid(row=0, column=0, rowspan=2, sticky="w", padx=(0, 14))
+                ctk.CTkLabel(header, text="", image=self.app_logo_image).grid(
+                    row=0, column=0, padx=(24, 12), pady=10
+                )
             except Exception:
                 self.app_logo_image = None
 
         ctk.CTkLabel(
-            header,
-            text=APP_NAME,
-            font=ctk.CTkFont(family="Segoe UI", size=30, weight="bold"),
+            header, text=APP_NAME,
+            font=ctk.CTkFont(family="Segoe UI", size=22, weight="bold"),
             text_color=COLORS["text"],
         ).grid(row=0, column=1, sticky="w")
-        ctk.CTkLabel(
-            header,
-            text="Sua fila de mídia, simples e organizada.",
-            font=ctk.CTkFont(size=13),
-            text_color=COLORS["muted"],
-        ).grid(row=1, column=1, sticky="w", pady=(3, 0))
 
-        self.queue_counter = ctk.CTkLabel(
-            header,
-            text="0 itens na fila",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=COLORS["accent_text"],
-            fg_color=COLORS["accent_bg"],
-            corner_radius=18,
-            padx=14,
-            pady=8,
-        )
-        self.queue_counter.grid(row=0, column=3, rowspan=2, sticky="e", padx=(16, 0))
-
-        ctk.CTkLabel(
-            header, text="TEMA",
-            font=ctk.CTkFont(size=9, weight="bold"), text_color=COLORS["muted"],
-        ).grid(row=0, column=2, sticky="e", pady=(0, 3))
         self.theme_selector = ctk.CTkSegmentedButton(
-            header,
-            values=["Claro", "Escuro"],
-            width=150,
-            height=30,
-            corner_radius=8,
-            selected_color=COLORS["primary"],
-            selected_hover_color=COLORS["primary_hover"],
+            header, values=["☀  Claro", "☾  Escuro"],
+            width=228, height=38, corner_radius=19,
+            selected_color=COLORS["accent_bg"],
+            selected_hover_color=COLORS["button_secondary_hover"],
             unselected_color=COLORS["surface_alt"],
             unselected_hover_color=COLORS["button_secondary_hover"],
             text_color=COLORS["text"],
-            font=ctk.CTkFont(size=11, weight="bold"),
+            font=ctk.CTkFont(size=12, weight="bold"),
             command=self._change_appearance_mode,
         )
-        self.theme_selector.grid(row=1, column=2, sticky="e")
-        self.theme_selector.set("Claro" if self.appearance_mode == "light" else "Escuro")
+        self.theme_selector.grid(row=0, column=2, padx=24, pady=10, sticky="e")
+        self.theme_selector.set("☀  Claro" if self.appearance_mode == "light" else "☾  Escuro")
 
-        self.tabs = ctk.CTkTabview(
-            self,
-            fg_color=COLORS["window"],
-            segmented_button_fg_color=COLORS["surface_alt"],
-            segmented_button_selected_color=COLORS["primary"],
-            segmented_button_selected_hover_color=COLORS["primary_hover"],
-            segmented_button_unselected_color=COLORS["surface_alt"],
-            segmented_button_unselected_hover_color=COLORS["button_secondary_hover"],
-            text_color=COLORS["text"],
+        body = ctk.CTkFrame(self, fg_color=COLORS["window"], corner_radius=0)
+        body.grid(row=1, column=0, sticky="nsew")
+        body.grid_columnconfigure(1, weight=1)
+        body.grid_rowconfigure(0, weight=1)
+
+        sidebar = ctk.CTkFrame(
+            body, width=238, fg_color=COLORS["surface"],
+            corner_radius=0, border_width=1, border_color=COLORS["border"],
         )
-        self.tabs.grid(row=1, column=0, sticky="nsew", padx=24, pady=(0, 18))
-        self.tabs.add("Downloads")
-        self.tabs.add("Atualizações")
-        self.tabs.add("Sobre")
-        self.downloads_tab = self.tabs.tab("Downloads")
-        self.updates_tab = self.tabs.tab("Atualizações")
-        self.about_tab = self.tabs.tab("Sobre")
+        sidebar.grid(row=0, column=0, sticky="ns")
+        sidebar.grid_propagate(False)
+        sidebar.grid_columnconfigure(0, weight=1)
+        sidebar.grid_rowconfigure(6, weight=1)
+
+        self.nav_buttons: dict[str, ctk.CTkButton] = {}
+        nav_items = [
+            ("home", "⌂", "Início"),
+            ("downloads", "↓", "Downloads"),
+            ("updates", "⟳", "Atualizações"),
+            ("settings", "⚙", "Configurações"),
+            ("about", "ⓘ", "Sobre"),
+        ]
+        for index, (key, glyph, label) in enumerate(nav_items):
+            button = ctk.CTkButton(
+                sidebar, text=f"{glyph}    {label}",
+                height=48, corner_radius=12, anchor="w",
+                fg_color="transparent", hover_color=COLORS["surface_alt"],
+                text_color=COLORS["text"],
+                font=ctk.CTkFont(size=14, weight="bold" if key == "home" else "normal"),
+                command=lambda page=key: self._show_page(page),
+            )
+            button.grid(row=index, column=0, sticky="ew", padx=14, pady=(18 if index == 0 else 4, 4))
+            self.nav_buttons[key] = button
+
+        sidebar_brand = ctk.CTkFrame(sidebar, fg_color="transparent")
+        sidebar_brand.grid(row=7, column=0, sticky="ew", padx=18, pady=20)
+        ctk.CTkLabel(
+            sidebar_brand, text="♡  Bigownloader",
+            font=ctk.CTkFont(size=13, weight="bold"), text_color=COLORS["text"],
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            sidebar_brand, text="Gratuito para você!",
+            font=ctk.CTkFont(size=11), text_color=COLORS["muted"],
+        ).pack(anchor="w", padx=(24, 0), pady=(3, 0))
+
+        self.page_host = ctk.CTkFrame(body, fg_color=COLORS["window"], corner_radius=0)
+        self.page_host.grid(row=0, column=1, sticky="nsew", padx=22, pady=16)
+        self.page_host.grid_columnconfigure(0, weight=1)
+        self.page_host.grid_rowconfigure(0, weight=1)
+
+        self.downloads_tab = ctk.CTkScrollableFrame(
+            self.page_host, fg_color="transparent", corner_radius=0,
+            scrollbar_button_color=COLORS["scrollbar"],
+            scrollbar_button_hover_color=COLORS["scrollbar_hover"],
+        )
+        self.updates_tab = ctk.CTkScrollableFrame(
+            self.page_host, fg_color="transparent", corner_radius=0,
+            scrollbar_button_color=COLORS["scrollbar"],
+            scrollbar_button_hover_color=COLORS["scrollbar_hover"],
+        )
+        self.settings_page = ctk.CTkFrame(self.page_host, fg_color="transparent", corner_radius=0)
+        self.about_tab = ctk.CTkScrollableFrame(
+            self.page_host, fg_color="transparent", corner_radius=0,
+            scrollbar_button_color=COLORS["scrollbar"],
+            scrollbar_button_hover_color=COLORS["scrollbar_hover"],
+        )
+        self.pages = {
+            "home": self.downloads_tab,
+            "updates": self.updates_tab,
+            "settings": self.settings_page,
+            "about": self.about_tab,
+        }
+
         self._build_downloads_tab()
         self._build_updates_tab()
+        self._build_settings_page()
         self._build_about_tab()
 
-    def _build_downloads_tab(self) -> None:
-        tab = self.downloads_tab
-        tab.grid_columnconfigure(0, weight=1)
-        tab.grid_rowconfigure(2, weight=1)
-
-        url_card = ctk.CTkFrame(
-            tab, fg_color=COLORS["surface"], corner_radius=16,
+        footer = ctk.CTkFrame(
+            self, fg_color=COLORS["surface"], corner_radius=0,
             border_width=1, border_color=COLORS["border"],
         )
-        url_card.grid(row=0, column=0, sticky="ew", padx=8, pady=(10, 12))
-        url_card.grid_columnconfigure(0, weight=1)
-
-        ctk.CTkLabel(
-            url_card, text="ADICIONAR LINKS À LISTA",
-            font=ctk.CTkFont(size=11, weight="bold"), text_color=COLORS["muted"],
-        ).grid(row=0, column=0, sticky="w", padx=16, pady=(13, 5))
-
-        self.url_textbox = ctk.CTkTextbox(
-            url_card, height=112, corner_radius=9, border_width=1,
-            border_color=COLORS["input_border"], fg_color=COLORS["field"],
-            text_color=COLORS["text"], font=ctk.CTkFont(size=12), wrap="word",
+        footer.grid(row=2, column=0, sticky="ew")
+        footer.grid_columnconfigure(0, weight=1)
+        self.footer_status = ctk.CTkLabel(
+            footer, text="●  Pronto para baixar!",
+            text_color=COLORS["success"], font=ctk.CTkFont(size=12),
         )
-        self.url_textbox.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 8))
+        self.footer_status.grid(row=0, column=0, sticky="w", padx=24, pady=12)
+        ctk.CTkLabel(
+            footer, text=f"v{APP_VERSION}",
+            font=ctk.CTkFont(size=11), text_color=COLORS["muted"],
+        ).grid(row=0, column=1, sticky="e", padx=(12, 18))
+        self.queue_counter = ctk.CTkLabel(
+            footer, text="0 itens na fila", font=ctk.CTkFont(size=11, weight="bold"),
+            text_color=COLORS["accent_text"], fg_color=COLORS["accent_bg"],
+            corner_radius=14, padx=12, pady=6,
+        )
+        self.queue_counter.grid(row=0, column=2, padx=(0, 22), pady=7)
+        self._show_page("home")
+
+    def _show_page(self, page: str, focus_downloads: bool = False) -> None:
+        """Alterna a página ativa da navegação lateral."""
+        if page == "downloads":
+            page = "home"
+            focus_downloads = True
+        if page not in self.pages:
+            return
+        self.selected_page = page
+        for key, frame in self.pages.items():
+            if key == page:
+                frame.grid(row=0, column=0, sticky="nsew")
+            else:
+                frame.grid_forget()
+        active_key = "downloads" if focus_downloads else page
+        for key, button in self.nav_buttons.items():
+            active = key == active_key
+            button.configure(
+                fg_color=COLORS["primary"] if active else "transparent",
+                hover_color=COLORS["primary_hover"] if active else COLORS["surface_alt"],
+                text_color="#FFFFFF" if active else COLORS["text"],
+            )
+        if focus_downloads:
+            self.after(150, self._scroll_to_download_queue)
+
+    def _scroll_to_download_queue(self) -> None:
+        try:
+            self.downloads_tab._parent_canvas.yview_moveto(1.0)
+        except Exception:
+            pass
+
+    def _build_downloads_tab(self) -> None:
+        page = self.downloads_tab
+        page.grid_columnconfigure(0, weight=1)
+
+        hero = ctk.CTkFrame(page, fg_color="transparent")
+        hero.grid(row=0, column=0, sticky="ew", padx=18, pady=(4, 18))
+        hero.grid_columnconfigure(1, weight=1)
+        if self.icon_path:
+            try:
+                hero_source = Image.open(self.icon_path).convert("RGBA")
+                hero_light = Image.new("RGBA", hero_source.size, "#2878E5")
+                hero_light.putalpha(hero_source.getchannel("A"))
+                self.hero_logo_image = ctk.CTkImage(
+                    light_image=hero_light, dark_image=hero_source, size=(118, 118)
+                )
+                ctk.CTkLabel(hero, text="", image=self.hero_logo_image).grid(
+                    row=0, column=0, rowspan=2, padx=(0, 24)
+                )
+            except Exception:
+                self.hero_logo_image = None
+        ctk.CTkLabel(
+            hero, text=APP_NAME,
+            font=ctk.CTkFont(family="Segoe UI", size=36, weight="bold"),
+            text_color=COLORS["text"],
+        ).grid(row=0, column=1, sticky="sw")
+        ctk.CTkLabel(
+            hero, text="Baixe seus vídeos favoritos de forma fácil e rápida!",
+            font=ctk.CTkFont(size=18), text_color=COLORS["muted"],
+        ).grid(row=1, column=1, sticky="nw", pady=(4, 0))
+
+        separator = ctk.CTkFrame(page, height=1, fg_color=COLORS["border"])
+        separator.grid(row=1, column=0, sticky="ew", padx=18, pady=(0, 18))
+
+        url_card = ctk.CTkFrame(page, fg_color="transparent", corner_radius=14)
+        url_card.grid(row=2, column=0, sticky="ew", padx=18, pady=(0, 15))
+        url_card.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            url_card, text="🔗  Cole o link do vídeo aqui...",
+            font=ctk.CTkFont(size=16, weight="bold"), text_color=COLORS["text"],
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        self.url_textbox = ctk.CTkTextbox(
+            url_card, height=64, corner_radius=12, border_width=1,
+            border_color=COLORS["input_border"], fg_color=COLORS["field"],
+            text_color=COLORS["text"], font=ctk.CTkFont(size=14), wrap="word",
+        )
+        self.url_textbox.grid(row=1, column=0, sticky="ew", padx=(0, 12))
         self.url_textbox.insert(
-            "1.0",
-            "Cole uma URL por linha. Você também pode importar um arquivo .txt com vários links.",
+            "1.0", "Cole uma URL por linha. Também é possível importar uma lista .txt."
         )
         self.url_textbox.bind("<FocusIn>", self._clear_url_placeholder)
         self.url_textbox.bind("<KeyRelease>", self._update_url_count)
+        ctk.CTkButton(
+            url_card, text="Colar", width=84, height=58, corner_radius=12,
+            fg_color=COLORS["surface"], hover_color=COLORS["surface_alt"],
+            border_width=1, border_color=COLORS["border"],
+            text_color=COLORS["text"], font=ctk.CTkFont(size=13, weight="bold"),
+            command=self.paste_clipboard_url,
+        ).grid(row=1, column=1, sticky="e")
 
-        url_actions = ctk.CTkFrame(url_card, fg_color="transparent")
-        url_actions.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 12))
-        url_actions.grid_columnconfigure(3, weight=1)
-
+        utility_row = ctk.CTkFrame(url_card, fg_color="transparent")
+        utility_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        utility_row.grid_columnconfigure(2, weight=1)
         self.import_button = ctk.CTkButton(
-            url_actions, text="Importar .TXT", width=130, height=36,
-            corner_radius=9, fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
-            command=self.import_txt_list,
+            utility_row, text="Importar .TXT", width=120, height=30,
+            corner_radius=8, fg_color=COLORS["button_secondary"],
+            hover_color=COLORS["button_secondary_hover"], command=self.import_txt_list,
         )
         self.import_button.grid(row=0, column=0, padx=(0, 8))
         self.clear_list_button = ctk.CTkButton(
-            url_actions, text="Limpar campo", width=120, height=36,
-            corner_radius=9, fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
-            command=self.clear_url_list,
+            utility_row, text="Limpar campo", width=112, height=30,
+            corner_radius=8, fg_color=COLORS["button_secondary"],
+            hover_color=COLORS["button_secondary_hover"], command=self.clear_url_list,
         )
         self.clear_list_button.grid(row=0, column=1, padx=(0, 12))
         self.url_count_label = ctk.CTkLabel(
-            url_actions, text="0 links identificados",
+            utility_row, text="0 links identificados",
             font=ctk.CTkFont(size=11), text_color=COLORS["muted"],
         )
         self.url_count_label.grid(row=0, column=2, sticky="w")
-        self.add_button = ctk.CTkButton(
-            url_actions, text="Adicionar à Lista", height=36, width=175,
-            corner_radius=9, font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color=COLORS["primary"], hover_color=COLORS["primary_hover"],
-            command=self.add_to_queue,
-        )
-        self.add_button.grid(row=0, column=4, sticky="e")
 
-        options = ctk.CTkFrame(tab, fg_color="transparent")
-        options.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 12))
+        options = ctk.CTkFrame(page, fg_color="transparent")
+        options.grid(row=3, column=0, sticky="ew", padx=18, pady=(0, 14))
         options.grid_columnconfigure(1, weight=1)
-
         format_card = ctk.CTkFrame(
-            options, fg_color=COLORS["surface"], corner_radius=14,
+            options, fg_color=COLORS["surface"], corner_radius=12,
             border_width=1, border_color=COLORS["border"],
         )
-        format_card.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
+        format_card.grid(row=0, column=0, sticky="nsw", padx=(0, 14))
         ctk.CTkLabel(
             format_card, text="FORMATO",
             font=ctk.CTkFont(size=10, weight="bold"), text_color=COLORS["muted"],
-        ).pack(anchor="w", padx=15, pady=(12, 6))
-        self.format_selector = ctk.CTkSegmentedButton(
-            format_card, values=["MP3", "MP4"], height=35,
-            selected_color=COLORS["primary"], selected_hover_color=COLORS["primary_hover"],
-            unselected_color=COLORS["surface_alt"], unselected_hover_color=COLORS["button_secondary_hover"],
-            text_color=COLORS["text"], font=ctk.CTkFont(size=12, weight="bold"),
+        ).pack(anchor="w", padx=15, pady=(11, 4))
+        self.format_selector = ctk.CTkOptionMenu(
+            format_card, values=["Vídeo (MP4)", "Áudio (MP3)"],
+            height=38, width=208, corner_radius=9,
+            fg_color=COLORS["surface"], button_color=COLORS["surface_alt"],
+            button_hover_color=COLORS["button_secondary_hover"],
+            dropdown_fg_color=COLORS["surface"],
+            dropdown_hover_color=COLORS["surface_alt"],
+            text_color=COLORS["text"], font=ctk.CTkFont(size=13),
         )
-        self.format_selector.set("MP4")
-        self.format_selector.pack(fill="x", padx=12, pady=(0, 12))
+        self.format_selector.set("Vídeo (MP4)")
+        self.format_selector.pack(fill="x", padx=12, pady=(0, 11))
 
         folder_card = ctk.CTkFrame(
-            options, fg_color=COLORS["surface"], corner_radius=14,
+            options, fg_color=COLORS["surface"], corner_radius=12,
             border_width=1, border_color=COLORS["border"],
         )
         folder_card.grid(row=0, column=1, sticky="nsew")
@@ -510,93 +623,106 @@ class BigownloaderApp(ctk.CTk):
         ctk.CTkLabel(
             folder_card, text="PASTA DE DESTINO",
             font=ctk.CTkFont(size=10, weight="bold"), text_color=COLORS["muted"],
-        ).grid(row=0, column=0, sticky="w", padx=15, pady=(10, 2))
+        ).grid(row=0, column=0, sticky="w", padx=15, pady=(11, 4))
         folder_row = ctk.CTkFrame(folder_card, fg_color="transparent")
-        folder_row.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 10))
+        folder_row.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 11))
         folder_row.grid_columnconfigure(0, weight=1)
         self.folder_label = ctk.CTkLabel(
             folder_row, text=str(self.download_dir), anchor="w",
             font=ctk.CTkFont(size=12), text_color=COLORS["text"],
         )
-        self.folder_label.grid(row=0, column=0, sticky="ew", padx=(3, 10))
+        self.folder_label.grid(row=0, column=0, sticky="ew", padx=(4, 10))
         self.folder_button = ctk.CTkButton(
-            folder_row, text="Escolher pasta", width=138, height=34,
-            corner_radius=9, fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
-            command=self.choose_folder,
+            folder_row, text="Escolher pasta", width=132, height=36,
+            corner_radius=9, fg_color=COLORS["button_secondary"],
+            hover_color=COLORS["button_secondary_hover"], command=self.choose_folder,
         )
         self.folder_button.grid(row=0, column=1, sticky="e")
 
+        self.add_button = ctk.CTkButton(
+            page, text="⬇   Baixar", height=62, corner_radius=15,
+            font=ctk.CTkFont(size=20, weight="bold"),
+            fg_color=COLORS["primary"], hover_color=COLORS["primary_hover"],
+            command=self.add_to_queue,
+        )
+        self.add_button.grid(row=4, column=0, sticky="ew", padx=18, pady=(0, 18))
+
         list_card = ctk.CTkFrame(
-            tab, fg_color=COLORS["surface"], corner_radius=16,
+            page, fg_color=COLORS["surface"], corner_radius=16,
             border_width=1, border_color=COLORS["border"],
         )
-        list_card.grid(row=2, column=0, sticky="nsew", padx=8, pady=(0, 12))
+        list_card.grid(row=5, column=0, sticky="ew", padx=18, pady=(0, 18))
         list_card.grid_columnconfigure(0, weight=1)
-        list_card.grid_rowconfigure(1, weight=1)
         list_header = ctk.CTkFrame(list_card, fg_color="transparent")
-        list_header.grid(row=0, column=0, sticky="ew", padx=18, pady=(13, 8))
+        list_header.grid(row=0, column=0, sticky="ew", padx=16, pady=(12, 8))
         list_header.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(
-            list_header, text="FILA DE DOWNLOADS",
-            font=ctk.CTkFont(size=11, weight="bold"), text_color=COLORS["muted"],
+            list_header, text="◷  Fila de Downloads",
+            font=ctk.CTkFont(size=15, weight="bold"), text_color=COLORS["text"],
         ).grid(row=0, column=0, sticky="w")
         self.list_hint = ctk.CTkLabel(
             list_header,
             text="Aguardando: 0   •   Baixando: 0   •   Concluídos: 0   •   Erros: 0",
             font=ctk.CTkFont(size=10), text_color=COLORS["muted"],
         )
-        self.list_hint.grid(row=0, column=1, sticky="e", padx=(8, 12))
+        self.list_hint.grid(row=0, column=1, sticky="e", padx=(8, 8))
         bulk_actions = ctk.CTkFrame(list_header, fg_color="transparent")
         bulk_actions.grid(row=0, column=2, sticky="e")
         self.selection_label = ctk.CTkLabel(
             bulk_actions, text="0 selecionados", font=ctk.CTkFont(size=10),
             text_color=COLORS["muted"],
         )
-        self.selection_label.pack(side="left", padx=(0, 8))
+        self.selection_label.pack(side="left", padx=(0, 5))
         self.bulk_pause_button = ctk.CTkButton(
-            bulk_actions, text="Pausar", width=66, height=27,
+            bulk_actions, text="Pausar", width=62, height=27,
             fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
             command=lambda: self._bulk_job_action("pause"),
         )
         self.bulk_pause_button.pack(side="left", padx=2)
         self.bulk_resume_button = ctk.CTkButton(
-            bulk_actions, text="Continuar", width=78, height=27,
+            bulk_actions, text="Continuar", width=74, height=27,
             fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
             command=lambda: self._bulk_job_action("resume"),
         )
         self.bulk_resume_button.pack(side="left", padx=2)
         self.bulk_delete_button = ctk.CTkButton(
-            bulk_actions, text="Apagar", width=66, height=27,
+            bulk_actions, text="Apagar", width=64, height=27,
             fg_color=COLORS["cancel"], hover_color=COLORS["cancel_hover"],
             command=lambda: self._bulk_job_action("delete"),
         )
         self.bulk_delete_button.pack(side="left", padx=2)
+
         self.scroll_frame = ctk.CTkScrollableFrame(
             list_card, fg_color=COLORS["card_inset"], corner_radius=11,
             scrollbar_button_color=COLORS["scrollbar"],
-            scrollbar_button_hover_color=COLORS["scrollbar_hover"],
+            scrollbar_button_hover_color=COLORS["scrollbar_hover"], height=180,
         )
-        self.scroll_frame.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 14))
+        self.scroll_frame.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 12))
         self.scroll_frame.grid_columnconfigure(0, weight=1)
         self.empty_label = ctk.CTkLabel(
             self.scroll_frame,
-            text="Sua lista está vazia. Cole vários links ou importe um arquivo .txt.",
+            text="Sua lista está vazia. Cole um link ou importe uma lista .txt.",
             font=ctk.CTkFont(size=13), text_color=COLORS["muted"],
         )
-        self.empty_label.grid(row=0, column=0, padx=20, pady=46)
+        self.empty_label.grid(row=0, column=0, padx=20, pady=36)
 
-        footer = ctk.CTkFrame(tab, fg_color="transparent")
-        footer.grid(row=3, column=0, sticky="ew", padx=8, pady=(0, 4))
-        footer.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(
-            footer, text=APP_CREDIT, font=ctk.CTkFont(size=11),
-            text_color=COLORS["muted"],
-        ).grid(row=0, column=0, sticky="w")
-        ctk.CTkLabel(
-            footer,
-            text="Use apenas mídias próprias ou cujo download esteja autorizado.",
-            font=ctk.CTkFont(size=10), text_color=COLORS["subtle"],
-        ).grid(row=0, column=1, sticky="e")
+    def paste_clipboard_url(self) -> None:
+        try:
+            clipboard_text = self.clipboard_get().strip()
+        except Exception:
+            messagebox.showinfo(APP_NAME, "A área de transferência está vazia ou sem texto.", parent=self)
+            return
+        if not clipboard_text:
+            return
+        placeholder = "Cole uma URL por linha. Também é possível importar uma lista .txt."
+        if self.url_textbox.get("1.0", "end").strip() == placeholder:
+            self.url_textbox.delete("1.0", "end")
+        existing = self.url_textbox.get("1.0", "end").strip()
+        if existing:
+            self.url_textbox.insert("end", "\n" + clipboard_text)
+        else:
+            self.url_textbox.insert("1.0", clipboard_text)
+        self._update_url_count()
 
     def _build_updates_tab(self) -> None:
         tab = self.updates_tab
@@ -702,38 +828,63 @@ class BigownloaderApp(ctk.CTk):
             text_color=COLORS["muted"],
         ).grid(row=4, column=0, sticky="w", padx=8, pady=(9, 3))
 
+    def _build_settings_page(self) -> None:
+        page = self.settings_page
+        page.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            page, text="Configurações",
+            font=ctk.CTkFont(size=30, weight="bold"), text_color=COLORS["text"],
+        ).grid(row=0, column=0, sticky="w", padx=18, pady=(12, 4))
+        ctk.CTkLabel(
+            page, text="Personalize o comportamento do Bigownloader.",
+            font=ctk.CTkFont(size=14), text_color=COLORS["muted"],
+        ).grid(row=1, column=0, sticky="w", padx=18, pady=(0, 18))
+        appearance = ctk.CTkFrame(
+            page, fg_color=COLORS["surface"], corner_radius=14,
+            border_width=1, border_color=COLORS["border"],
+        )
+        appearance.grid(row=2, column=0, sticky="ew", padx=18, pady=(0, 14))
+        ctk.CTkLabel(
+            appearance, text="Aparência",
+            font=ctk.CTkFont(size=16, weight="bold"), text_color=COLORS["text"],
+        ).pack(anchor="w", padx=18, pady=(16, 4))
+        ctk.CTkLabel(
+            appearance, text="Alterne entre os temas Claro e Escuro pelo seletor no topo.",
+            font=ctk.CTkFont(size=12), text_color=COLORS["muted"],
+        ).pack(anchor="w", padx=18, pady=(0, 16))
+        destination = ctk.CTkFrame(
+            page, fg_color=COLORS["surface"], corner_radius=14,
+            border_width=1, border_color=COLORS["border"],
+        )
+        destination.grid(row=3, column=0, sticky="ew", padx=18, pady=(0, 14))
+        destination.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(
+            destination, text="Pasta de destino padrão",
+            font=ctk.CTkFont(size=16, weight="bold"), text_color=COLORS["text"],
+        ).grid(row=0, column=0, sticky="w", padx=18, pady=(16, 4))
+        self.settings_folder_label = ctk.CTkLabel(
+            destination, text=str(self.download_dir), font=ctk.CTkFont(size=12),
+            text_color=COLORS["muted"], anchor="w",
+        )
+        self.settings_folder_label.grid(row=1, column=0, sticky="ew", padx=18, pady=(0, 14))
+        ctk.CTkButton(
+            destination, text="Escolher outra pasta", width=180, height=36,
+            fg_color=COLORS["button_secondary"], hover_color=COLORS["button_secondary_hover"],
+            command=self.choose_folder,
+        ).grid(row=0, column=1, rowspan=2, padx=18, pady=14)
+
     def _build_about_tab(self) -> None:
         tab = self.about_tab
         tab.grid_columnconfigure(0, weight=1)
-
-        intro = ctk.CTkFrame(
-            tab, fg_color=COLORS["surface"], corner_radius=16,
-            border_width=1, border_color=COLORS["border"],
-        )
-        intro.grid(row=0, column=0, sticky="ew", padx=8, pady=(10, 12))
         ctk.CTkLabel(
-            intro,
-            text="SOBRE O BIGOWNLOADER",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=COLORS["muted"],
-        ).pack(anchor="w", padx=20, pady=(18, 6))
-        ctk.CTkLabel(
-            intro,
-            text="Uma ferramenta criada para tornar os downloads mais simples.",
-            font=ctk.CTkFont(size=20, weight="bold"),
-            text_color=COLORS["text"],
-            anchor="w",
-            justify="left",
-            wraplength=760,
-        ).pack(anchor="w", padx=20, pady=(0, 18))
-
+            tab, text="Sobre o Bigownloader",
+            font=ctk.CTkFont(size=30, weight="bold"), text_color=COLORS["text"],
+        ).grid(row=0, column=0, sticky="w", padx=18, pady=(12, 16))
         story = ctk.CTkFrame(
             tab, fg_color=COLORS["surface"], corner_radius=16,
             border_width=1, border_color=COLORS["border"],
         )
-        story.grid(row=1, column=0, sticky="new", padx=8, pady=(0, 12))
-        story.grid_columnconfigure(0, weight=1)
-
+        story.grid(row=1, column=0, sticky="ew", padx=18, pady=(0, 14))
         about_text = (
             "Desenvolvi o Bigownloader porque sentia dificuldade em baixar vídeos "
             "sem precisar passar por vários sites cheios de anúncios e clicar em "
@@ -746,21 +897,14 @@ class BigownloaderApp(ctk.CTk):
             "Espero que ele seja útil para você!"
         )
         ctk.CTkLabel(
-            story,
-            text=about_text,
-            font=ctk.CTkFont(size=14),
-            text_color=COLORS["text"],
-            justify="left",
-            anchor="w",
-            wraplength=820,
-        ).grid(row=0, column=0, sticky="ew", padx=22, pady=22)
-
+            story, text=about_text, font=ctk.CTkFont(size=14),
+            text_color=COLORS["text"], justify="left", anchor="w", wraplength=820,
+        ).pack(fill="x", padx=22, pady=22)
         ctk.CTkLabel(
-            tab,
-            text=f"{APP_CREDIT}  •  Versão {APP_VERSION}",
-            font=ctk.CTkFont(size=11),
-            text_color=COLORS["muted"],
-        ).grid(row=2, column=0, sticky="w", padx=10, pady=(4, 8))
+            tab, text=f"{APP_CREDIT}  •  Versão {APP_VERSION}",
+            font=ctk.CTkFont(size=11), text_color=COLORS["muted"],
+        ).grid(row=2, column=0, sticky="w", padx=18, pady=(2, 8))
+
 
     # ------------------------------------------------------------------
     # Entrada de URLs e downloads em lote
@@ -822,11 +966,14 @@ class BigownloaderApp(ctk.CTk):
         )
         if selected:
             self.download_dir = Path(selected)
-            self.folder_label.configure(text=str(self.download_dir))
+            if hasattr(self, "folder_label"):
+                self.folder_label.configure(text=str(self.download_dir))
+            if hasattr(self, "settings_folder_label"):
+                self.settings_folder_label.configure(text=str(self.download_dir))
 
     def add_to_queue(self) -> None:
         urls = extract_urls(self.url_textbox.get("1.0", "end"))
-        selected_format = self.format_selector.get().strip().upper()
+        selected_format = "MP3" if "MP3" in self.format_selector.get().upper() else "MP4"
         if not urls:
             messagebox.showwarning(
                 APP_NAME,
