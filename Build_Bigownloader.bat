@@ -49,7 +49,7 @@ if errorlevel 1 (
 
 echo.
 echo [2/3] Instalando/atualizando dependencias...
-py -m pip install --upgrade customtkinter pillow pyinstaller
+py -m pip install --upgrade customtkinter pillow psutil pyinstaller
 if errorlevel 1 (
     echo ERRO: falha ao instalar dependencias.
     pause
