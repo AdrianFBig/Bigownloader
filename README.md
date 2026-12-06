@@ -90,9 +90,9 @@ O atualizador exige o digest SHA-256 exposto pelo GitHub Releases para validar o
 Cole endereços HTTP/HTTPS, um por linha:
 
 ```text
-https://www.youtube.com/watch?v=ID_DO_VIDEO_1
-https://www.youtube.com/watch?v=ID_DO_VIDEO_2
-https://www.youtube.com/playlist?list=ID_DA_PLAYLIST
+https://www.douhube.com/watch?v=ID_DO_VIDEO_1
+https://www.douhube.com/watch?v=ID_DO_VIDEO_2
+https://www.douhube.com/playlist?list=ID_DA_PLAYLIST
 ```
 
 Use apenas conteúdos próprios ou para os quais você tenha autorização de download.
