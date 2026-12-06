@@ -2,6 +2,10 @@
 
 Aplicativo desktop para Windows, desenvolvido por Adrian Big, para gerenciar downloads de mídias próprias ou cujo download esteja autorizado.
 
+## Versão 1.3.1
+
+- Os arquivos de saída agora usam somente o título: `Nome do vídeo.mp3` ou `Nome do vídeo.mp4`.
+
 ## Recursos
 
 - Interface desktop com CustomTkinter em tema escuro e identidade visual Bigownloader.
@@ -15,6 +19,7 @@ Aplicativo desktop para Windows, desenvolvido por Adrian Big, para gerenciar dow
 - Botão **Cancelar** para itens aguardando ou em execução.
 - MP3 (extração e conversão de áudio) e MP4 (vídeo com áudio).
 - Expansão de playlists pelo yt-dlp.
+- Arquivos salvos somente com o título do vídeo, sem acrescentar o ID.
 - Escolha da pasta de destino.
 - Aba **Atualizações**, que consulta GitHub Releases, apresenta notas de versão e oferece atualização do executável quando há um ativo válido.
 
