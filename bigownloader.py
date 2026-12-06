@@ -444,8 +444,19 @@ class BigownloaderApp(ctk.CTk):
                     and self.release_history_widgets.get(older_tag, {}).get("body") is not None
                     and self.release_history_widgets.get(first_tag, {}).get("body") is None
                 )
-                self._toggle_release_notes(older_tag)
-                checks["latest_release_reopens"] = self.expanded_release_tag == first_tag
+                # Clicar na versão mais recente recolhe a anterior e reabre a primeira.
+                self._toggle_release_notes(first_tag)
+                self.update_idletasks()
+                checks["latest_release_reopens"] = (
+                    self.expanded_release_tag == first_tag
+                    and self.release_history_widgets.get(first_tag, {}).get("body") is not None
+                    and self.release_history_widgets.get(older_tag, {}).get("body") is None
+                )
+                self._toggle_release_notes(first_tag)
+                checks["latest_release_can_collapse"] = (
+                    self.expanded_release_tag is None
+                    and self.release_history_widgets.get(first_tag, {}).get("body") is None
+                )
 
             result["checks"] = checks
             failed = [name for name, passed in checks.items() if not passed]
