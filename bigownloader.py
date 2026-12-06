@@ -26,7 +26,7 @@ from tkinter import filedialog, messagebox
 
 APP_NAME = "Bigownloader"
 APP_CREDIT = "Desenvolvido por Adrian Big"
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"
 GITHUB_REPOSITORY = "AdrianFBig/Bigownloader"
 GITHUB_LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -195,6 +195,47 @@ def version_tuple(value: str) -> tuple[int, ...]:
     return tuple(numbers) if numbers else (0,)
 
 
+def fetch_latest_release_payload(timeout: int = 20) -> dict[str, Any]:
+    """Consulta a Release estável mais recente no GitHub, sem cache local."""
+    request = Request(
+        GITHUB_LATEST_RELEASE_API,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "Bigownloader-Updater/1.0",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Cache-Control": "no-cache",
+        },
+        method="GET",
+    )
+    with urlopen(request, timeout=timeout) as response:
+        status = getattr(response, "status", 200)
+        if status != 200:
+            raise RuntimeError(f"GitHub retornou HTTP {status}.")
+        payload = json.loads(response.read().decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("O GitHub retornou uma resposta inválida.")
+    if payload.get("draft") or payload.get("prerelease"):
+        raise ValueError("A publicação mais recente não é uma Release estável.")
+    if not str(payload.get("tag_name") or "").strip():
+        raise ValueError("A Release do GitHub não possui uma tag de versão.")
+    return payload
+
+
+def find_release_executable_asset(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Localiza o executável da Release sem depender da ordem dos anexos."""
+    assets = payload.get("assets")
+    if not isinstance(assets, list):
+        return None
+    return next(
+        (
+            asset for asset in assets
+            if isinstance(asset, dict)
+            and str(asset.get("name", "")).casefold() == "bigownloader.exe"
+        ),
+        None,
+    )
+
+
 def quote_powershell(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
@@ -326,6 +367,25 @@ class BigownloaderApp(ctk.CTk):
                 widget.winfo_exists()
                 for widget in (self.bulk_pause_button, self.bulk_resume_button, self.bulk_delete_button)
             )
+
+            # Consulta a API real pelo mesmo código usado pela aba Atualizações.
+            self._update_check_worker()
+            try:
+                update_event = self.ui_events.get_nowait()
+            except queue.Empty as exc:
+                raise RuntimeError("A verificação do GitHub não retornou um resultado.") from exc
+            checks["update_feed_reachable"] = update_event.get("type") == "update_result"
+            if update_event.get("type") != "update_result":
+                raise RuntimeError(str(update_event.get("message") or "Falha na consulta do GitHub."))
+            release_asset = update_event.get("asset")
+            checks["update_executable_found"] = bool(release_asset)
+            checks["update_sha256_available"] = bool(
+                release_asset and str(release_asset.get("digest", "")).lower().startswith("sha256:")
+            )
+            if not checks["update_executable_found"] or not checks["update_sha256_available"]:
+                raise RuntimeError("A Release não contém Bigownloader.exe com SHA-256.")
+            self._apply_update_result(update_event)
+            checks["update_status_rendered"] = bool(self.latest_version_label.cget("text"))
 
             result["checks"] = checks
             failed = [name for name, passed in checks.items() if not passed]
@@ -1565,6 +1625,9 @@ class BigownloaderApp(ctk.CTk):
         if self._update_check_running or self._closing:
             return
         self._update_check_running = True
+        self.latest_release = None
+        self.latest_asset = None
+        self.install_update_button.configure(state="disabled", text="Aguardando verificação...")
         self.check_update_button.configure(state="disabled", text="Verificando...")
         self.update_status_label.configure(
             text="Consultando a versão mais recente no GitHub...", text_color=COLORS["accent_text"]
@@ -1576,59 +1639,46 @@ class BigownloaderApp(ctk.CTk):
         ).start()
 
     def _update_check_worker(self) -> None:
-        request = Request(
-            GITHUB_LATEST_RELEASE_API,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "Bigownloader-Updater",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-            method="GET",
-        )
         try:
-            with urlopen(request, timeout=15) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-            if not isinstance(payload, dict) or payload.get("draft") or payload.get("prerelease"):
-                raise ValueError("O GitHub não retornou uma publicação estável válida.")
-            tag = str(payload.get("tag_name") or payload.get("name") or "").strip()
-            if not tag:
-                raise ValueError("A publicação do GitHub não possui uma tag de versão.")
+            payload = fetch_latest_release_payload(timeout=25)
+            tag = str(payload["tag_name"]).strip()
             is_newer = version_tuple(tag) > version_tuple(APP_VERSION)
-            assets = payload.get("assets") or []
-            executable_asset = next(
-                (
-                    asset for asset in assets
-                    if str(asset.get("name", "")).casefold() == "bigownloader.exe"
-                ),
-                None,
-            )
+            executable_asset = find_release_executable_asset(payload)
             self.ui_events.put({
                 "type": "update_result", "success": True,
                 "latest_version": tag, "is_newer": is_newer,
                 "release": payload, "asset": executable_asset,
                 "message": (
                     f"Nova versão {tag} disponível."
-                    if is_newer else "Você já está usando a versão mais recente publicada."
+                    if is_newer else f"Você já está na versão mais recente ({tag})."
                 ),
             })
         except HTTPError as exc:
             if exc.code == 404:
-                message = (
-                    "Ainda não há uma Release publicada neste repositório. "
-                    "Publique uma versão estável em GitHub Releases e anexe o arquivo Bigownloader.exe."
-                )
+                message = "Nenhuma Release estável foi encontrada no GitHub. Confira a página de publicações do projeto."
             elif exc.code == 403:
-                message = "O GitHub limitou ou negou a consulta. Tente novamente mais tarde."
+                remaining = exc.headers.get("X-RateLimit-Remaining", "")
+                reset = exc.headers.get("X-RateLimit-Reset", "")
+                if remaining == "0" and reset.isdigit():
+                    from datetime import datetime
+                    reset_text = datetime.fromtimestamp(int(reset)).strftime("%H:%M")
+                    message = f"O limite temporário de consultas do GitHub foi atingido. Tente novamente após {reset_text}."
+                else:
+                    message = "O GitHub recusou a consulta (HTTP 403). Confira sua conexão e tente novamente."
             else:
                 message = f"O GitHub respondeu com HTTP {exc.code}."
             self.ui_events.put({"type": "update_error", "message": message})
         except (URLError, TimeoutError) as exc:
+            reason = getattr(exc, "reason", exc)
             self.ui_events.put({
-                "type": "update_error", "message": f"Não foi possível acessar o GitHub: {exc}"
+                "type": "update_error",
+                "message": f"Não foi possível conectar ao GitHub. Verifique sua internet ou tente novamente. Detalhe: {reason}",
             })
+        except (ValueError, RuntimeError, json.JSONDecodeError) as exc:
+            self.ui_events.put({"type": "update_error", "message": f"Resposta inválida do GitHub: {exc}"})
         except Exception as exc:
             self.ui_events.put({
-                "type": "update_error", "message": f"Falha ao verificar atualizações: {exc}"
+                "type": "update_error", "message": f"Falha ao verificar atualizações: {type(exc).__name__}: {exc}"
             })
 
     def _apply_update_result(self, event: dict[str, Any]) -> None:
@@ -1648,9 +1698,15 @@ class BigownloaderApp(ctk.CTk):
 
         if not event["is_newer"]:
             self.update_status_label.configure(
-                text="Seu Bigownloader está atualizado.", text_color=COLORS["success"]
+                text=(
+                    f"Você já está na versão mais recente (v{APP_VERSION}). "
+                    "Quando uma nova versão for publicada, ela aparecerá aqui."
+                ),
+                text_color=COLORS["success"],
             )
-            self.install_update_button.configure(state="disabled")
+            self.install_update_button.configure(
+                state="disabled", text="Já está atualizado"
+            )
             return
 
         if self.latest_asset is None:
@@ -1661,7 +1717,9 @@ class BigownloaderApp(ctk.CTk):
                 ),
                 text_color=COLORS["warning"],
             )
-            self.install_update_button.configure(state="disabled")
+            self.install_update_button.configure(
+                state="disabled", text="Executável não disponível"
+            )
             return
 
         digest = str(self.latest_asset.get("digest") or "")
@@ -1673,7 +1731,9 @@ class BigownloaderApp(ctk.CTk):
                 ),
                 text_color=COLORS["warning"],
             )
-            self.install_update_button.configure(state="disabled")
+            self.install_update_button.configure(
+                state="disabled", text="Verificação de integridade indisponível"
+            )
             return
 
         if not getattr(sys, "frozen", False) or os.name != "nt":
@@ -1685,7 +1745,7 @@ class BigownloaderApp(ctk.CTk):
                 text_color=COLORS["accent_text"],
             )
             self.install_update_button.configure(
-                state="normal", text="Abrir versão no GitHub"
+                state="normal", text=f"Abrir versão {latest_version} no GitHub"
             )
             return
 
@@ -1694,15 +1754,19 @@ class BigownloaderApp(ctk.CTk):
             text_color=COLORS["success"],
         )
         self.install_update_button.configure(
-            state="normal", text="Baixar e instalar atualização"
+            state="normal", text=f"Baixar e instalar v{latest_version}"
         )
 
     def _apply_update_error(self, event: dict[str, Any]) -> None:
         self._update_check_running = False
         self.check_update_button.configure(state="normal", text="Verificar atualizações")
+        self.latest_release = None
+        self.latest_asset = None
         self.latest_version_label.configure(text="Versão disponível: não encontrada")
         self.update_status_label.configure(text=event["message"], text_color=COLORS["warning"])
-        self.install_update_button.configure(state="disabled")
+        self.install_update_button.configure(
+            state="disabled", text="Não foi possível verificar"
+        )
 
     def download_and_install_update(self) -> None:
         if not self.latest_release:
